@@ -25,7 +25,7 @@ time.sleep(2)  # time to press Stop in Thonny before the program grabs the board
 
 # Same topic names locally and on the course broker, which only accepts D1478289/aita/...
 ROOT = b"D1478289/aita/esp32/deskmate/head/"
-T_SOUND, T_STATUS, T_CMD = ROOT + b"sound", ROOT + b"status", ROOT + b"cmd"
+T_SOUND, T_STATUS, T_CMD, T_IP = ROOT + b"sound", ROOT + b"status", ROOT + b"cmd", ROOT + b"ip"
 CLIENT_ID = b"D1478289-deskmate-head"
 
 cam = Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.VGA, jpeg_quality=80, fb_count=2)
@@ -106,6 +106,7 @@ async def connect():
                 c.connect()
                 c.publish(T_STATUS, b"online", retain=True, qos=1)
                 c.subscribe(T_CMD, qos=1)
+                c.publish(T_IP, wlan.ifconfig()[0], retain=True, qos=1)  # the dashboard builds the stream URL from it
                 client = c
                 print("MQTT OK. Camera: http://%s/stream" % wlan.ifconfig()[0])
                 return
