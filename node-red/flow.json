@@ -935,6 +935,53 @@
     ]
   },
   {
+    "id": "dm_g_voice",
+    "type": "ui_group",
+    "name": "Voice faces",
+    "tab": "dm_ui_tab",
+    "order": 7,
+    "disp": true,
+    "width": 8,
+    "collapse": false
+  },
+  {
+    "id": "dm_in_voice",
+    "type": "mqtt in",
+    "z": "dm_tab",
+    "name": "pc/voice",
+    "topic": "D1478289/aita/esp32/deskmate/pc/voice",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "dm_broker",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 150,
+    "y": 2220,
+    "wires": [
+      [
+        "dm_voice_text"
+      ]
+    ]
+  },
+  {
+    "id": "dm_voice_text",
+    "type": "ui_text",
+    "z": "dm_tab",
+    "group": "dm_g_voice",
+    "order": 1,
+    "width": 8,
+    "height": 1,
+    "name": "last heard",
+    "label": "Last heard",
+    "format": "{{msg.payload.word}} → {{msg.payload.face}}",
+    "layout": "row-spread",
+    "x": 640,
+    "y": 2280,
+    "wires": []
+  },
+  {
     "id": "dm_in_alert",
     "type": "mqtt in",
     "z": "dm_tab",
@@ -948,7 +995,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 2220,
+    "y": 2340,
     "wires": [
       [
         "dm_toast"
@@ -968,7 +1015,7 @@
     "topic": "DeskMate",
     "name": "reminder",
     "x": 640,
-    "y": 2280,
+    "y": 2400,
     "wires": []
   },
   {
@@ -985,7 +1032,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 2340,
+    "y": 2460,
     "wires": [
       [
         "dm_cs_out"
@@ -1002,7 +1049,7 @@
     "retain": "",
     "broker": "dm_cs",
     "x": 640,
-    "y": 2400,
+    "y": 2520,
     "wires": []
   }
 ]
