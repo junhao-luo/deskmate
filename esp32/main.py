@@ -3,13 +3,15 @@
 # buzzer / face commands. Needs wifi_config.py, scd41.py and lib/ssd1306.py on the board.
 #
 # Wiring (see README): OLED + SCD41 on I2C SDA=21 SCL=22, HC-SR04 TRIG=23 ECHO=34
-# (through a 1k/2k divider), photoresistor=35, mic=36, passive buzzer=4.
+# (through a 1k/2k divider), photoresistor=35, INMP441 mic SCK=32 WS=33 SD=36,
+# TCRT5000 edge sensor DO=39, passive buzzer=4.
+import array
 import json
 import time
 
 import machine
 import network
-from machine import ADC, I2C, PWM, Pin
+from machine import ADC, I2C, I2S, PWM, Pin
 from umqtt.simple import MQTTClient
 
 import ssd1306
@@ -28,7 +30,10 @@ i2c = I2C(0, sda=Pin(21), scl=Pin(22), freq=100_000)
 trig = Pin(23, Pin.OUT, value=0)
 echo = Pin(34, Pin.IN)
 light_adc = ADC(Pin(35), atten=ADC.ATTN_11DB)  # ADC1 pins keep working while Wi-Fi is on
-mic_adc = ADC(Pin(36), atten=ADC.ATTN_11DB)
+edge_ir = Pin(39, Pin.IN)  # TCRT5000 DO: 0 = sees the table, 1 = no reflection (edge)
+mic = I2S(0, sck=Pin(32), ws=Pin(33), sd=Pin(36), mode=I2S.RX, bits=32,
+          format=I2S.MONO, rate=16000, ibuf=8000)  # INMP441, L/R pin tied to GND
+mic_buf = array.array("i", bytes(4 * 800))  # 800 samples = 50 ms at 16 kHz
 buzzer = PWM(Pin(4), freq=1000, duty_u16=0)
 
 found = i2c.scan()
@@ -58,14 +63,10 @@ def read_distance_cm():
     return None if t < 0 else round(t / 58.0, 1)
 
 
-def read_mic_level(ms=50):
-    """Loudness as the peak-to-peak ADC value over `ms` milliseconds (0 = silent)."""
-    lo, hi = 4095, 0
-    end = time.ticks_add(time.ticks_ms(), ms)
-    while time.ticks_diff(end, time.ticks_ms()) > 0:
-        v = mic_adc.read()
-        lo, hi = min(lo, v), max(hi, v)
-    return hi - lo
+def read_mic_level():
+    """Loudness over 50 ms as the peak-to-peak of the INMP441 samples, scaled to about 0-65535."""
+    mic.readinto(mic_buf)
+    return (max(mic_buf) - min(mic_buf)) >> 16  # samples are 24-bit values in the top of 32 bits
 
 
 def safe(read_fn):
@@ -214,6 +215,7 @@ while True:
             "dist_cm": safe(read_distance_cm),
             "light": safe(light_adc.read),
             "mic": safe(read_mic_level),
+            "edge": edge_ir.value() == 1,
         }
         msg = json.dumps(reading)
         print(msg)
