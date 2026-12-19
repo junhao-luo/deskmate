@@ -94,7 +94,10 @@ def main():
                     if not chunk:
                         break
                     if rec.AcceptWaveform(chunk):
-                        word = match(rec.Result())
+                        res = rec.Result()
+                        if json.loads(res).get("text", "").replace("[unk]", "").strip():
+                            print("text:", json.loads(res)["text"], flush=True)  # what it heard, for debugging
+                        word = match(res)
                         if word:
                             trad, face = WORDS[word]
                             print("heard", trad, "->", face, flush=True)
