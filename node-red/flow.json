@@ -141,8 +141,7 @@
         "dm_temp",
         "dm_hum",
         "dm_dist",
-        "dm_light",
-        "dm_mic"
+        "dm_light"
       ]
     ]
   },
@@ -197,7 +196,7 @@
     "type": "function",
     "z": "dm_tab",
     "name": "module status",
-    "func": "\nconst now = Date.now();\nconst s = flow.get('dm') || {};\nif (msg.topic && msg.topic.startsWith('D1478289/aita/esp32/deskmate/')) {\n    const key = msg.topic.slice(29);   // e.g. body/sensors\n    s[key] = { v: msg.payload, t: now };\n    flow.set('dm', s);\n}\nconst fresh = (k, ms) => s[k] && now - s[k].t < ms;\nconst online = (dev) => s[dev + '/status'] && s[dev + '/status'].v === 'online';\nconst body = fresh('body/sensors', 15000) ? s['body/sensors'].v : null;\nconst head = fresh('head/sound', 5000) ? s['head/sound'].v : null;\n\nfunction sensor(name, dev, data, field, fmt) {\n    if (!online(dev)) return { name, state: 'offline', text: dev + ' board offline' };\n    if (!data) return { name, state: 'stale', text: 'no data yet' };\n    const v = data[field];\n    if (v === null || v === undefined) return { name, state: 'fail', text: 'read failed' };\n    return { name, state: 'ok', text: fmt(v) };\n}\nfunction board(name, dev, extra) {\n    const st = s[dev + '/status'];\n    if (!st) return { name, state: 'stale', text: 'never seen' };\n    return { name, state: st.v === 'online' ? 'ok' : 'offline', text: st.v + extra };\n}\n\nmsg.payload = [\n    board('Body ESP32 (WROOM-32)', 'body', ''),\n    sensor('CO₂ / temp / humidity (SCD41)', 'body', body, 'co2',\n           v => v + ' ppm · ' + body.temp + ' °C · ' + body.hum + ' %'),\n    sensor('Distance (HC-SR04)', 'body', body, 'dist_cm', v => v + ' cm'),\n    sensor('Light (photoresistor)', 'body', body, 'light', v => String(v)),\n    sensor('Table edge (TCRT5000)', 'body', body, 'edge', v => v ? 'EDGE: no table below!' : 'table below'),\n    sensor('Mic on body (INMP441)', 'body', body, 'mic', v => String(v)),\n    board('Head ESP32-S3 CAM', 'head', ''),\n    sensor('Mic on head (INMP441)', 'head', head, 'mic', v => String(v)),\n];\nreturn msg;\n",
+    "func": "\nconst now = Date.now();\nconst s = flow.get('dm') || {};\nif (msg.topic && msg.topic.startsWith('D1478289/aita/esp32/deskmate/')) {\n    const key = msg.topic.slice(29);   // e.g. body/sensors\n    s[key] = { v: msg.payload, t: now };\n    flow.set('dm', s);\n}\nconst fresh = (k, ms) => s[k] && now - s[k].t < ms;\nconst online = (dev) => s[dev + '/status'] && s[dev + '/status'].v === 'online';\nconst body = fresh('body/sensors', 15000) ? s['body/sensors'].v : null;\nconst head = fresh('head/sound', 5000) ? s['head/sound'].v : null;\n\nfunction sensor(name, dev, data, field, fmt) {\n    if (!online(dev)) return { name, state: 'offline', text: dev + ' board offline' };\n    if (!data) return { name, state: 'stale', text: 'no data yet' };\n    const v = data[field];\n    if (v === null || v === undefined) return { name, state: 'fail', text: 'read failed' };\n    return { name, state: 'ok', text: fmt(v) };\n}\nfunction board(name, dev, extra) {\n    const st = s[dev + '/status'];\n    if (!st) return { name, state: 'stale', text: 'never seen' };\n    return { name, state: st.v === 'online' ? 'ok' : 'offline', text: st.v + extra };\n}\n\nmsg.payload = [\n    board('Body ESP32 (WROOM-32)', 'body', ''),\n    sensor('CO₂ / temp / humidity (SCD41)', 'body', body, 'co2',\n           v => v + ' ppm · ' + body.temp + ' °C · ' + body.hum + ' %'),\n    sensor('Distance (HC-SR04)', 'body', body, 'dist_cm', v => v + ' cm'),\n    sensor('Light (photoresistor)', 'body', body, 'light', v => String(v)),\n    sensor('Table edge (TCRT5000)', 'body', body, 'edge', v => (v ? 'EDGE: no table below!' : 'table below') + ' (IR ' + body.ir + ')'),\n    board('Head ESP32-S3 CAM', 'head', ''),\n    sensor('Mic on head (INMP441)', 'head', head, 'mic', v => String(v)),\n];\nreturn msg;\n",
     "outputs": 1,
     "x": 400,
     "y": 300,
@@ -493,28 +492,6 @@
     ]
   },
   {
-    "id": "dm_mic",
-    "type": "change",
-    "z": "dm_tab",
-    "name": "mic",
-    "rules": [
-      {
-        "t": "set",
-        "p": "payload",
-        "pt": "msg",
-        "to": "payload.mic",
-        "tot": "msg"
-      }
-    ],
-    "x": 380,
-    "y": 1080,
-    "wires": [
-      [
-        "dm_mic_c"
-      ]
-    ]
-  },
-  {
     "id": "dm_hmic",
     "type": "change",
     "z": "dm_tab",
@@ -529,7 +506,7 @@
       }
     ],
     "x": 380,
-    "y": 1140,
+    "y": 1080,
     "wires": [
       [
         "dm_mic_c"
@@ -557,7 +534,7 @@
     "useOldStyle": false,
     "outputs": 1,
     "x": 620,
-    "y": 1200,
+    "y": 1140,
     "wires": [
       []
     ]
@@ -579,10 +556,10 @@
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
     "x": 150,
-    "y": 1260,
+    "y": 1200,
     "wires": [
       [
-        "dm_out"
+        "dm_pub"
       ]
     ]
   },
@@ -603,10 +580,10 @@
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
     "x": 150,
-    "y": 1320,
+    "y": 1260,
     "wires": [
       [
-        "dm_out"
+        "dm_pub"
       ]
     ]
   },
@@ -627,10 +604,10 @@
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
     "x": 150,
-    "y": 1380,
+    "y": 1320,
     "wires": [
       [
-        "dm_out"
+        "dm_pub"
       ]
     ]
   },
@@ -651,10 +628,10 @@
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
     "x": 150,
-    "y": 1440,
+    "y": 1380,
     "wires": [
       [
-        "dm_out"
+        "dm_pub"
       ]
     ]
   },
@@ -675,10 +652,10 @@
     "topic": "D1478289/aita/esp32/deskmate/head/cmd",
     "topicType": "str",
     "x": 150,
-    "y": 1500,
+    "y": 1440,
     "wires": [
       [
-        "dm_out"
+        "dm_pub"
       ]
     ]
   },
@@ -699,10 +676,10 @@
     "topic": "D1478289/aita/esp32/deskmate/head/cmd",
     "topicType": "str",
     "x": 150,
-    "y": 1560,
+    "y": 1500,
     "wires": [
       [
-        "dm_out"
+        "dm_pub"
       ]
     ]
   },
@@ -723,27 +700,12 @@
     "offvalue": "{\"mute\":false}",
     "offvalueType": "json",
     "x": 150,
-    "y": 1620,
-    "wires": [
-      [
-        "dm_out"
-      ]
-    ]
-  },
-  {
-    "id": "dm_out",
-    "type": "function",
-    "z": "dm_tab",
-    "name": "also to body",
-    "outputs": 1,
-    "x": 400,
-    "y": 1680,
+    "y": 1560,
     "wires": [
       [
         "dm_pub"
       ]
-    ],
-    "func": "node.send(msg);\nif (msg.topic.endsWith('head/cmd')) node.send({ topic: msg.topic.replace('head/cmd', 'body/cmd'), payload: msg.payload });\nreturn null;"
+    ]
   },
   {
     "id": "dm_pub",
@@ -755,7 +717,7 @@
     "retain": "false",
     "broker": "dm_broker",
     "x": 640,
-    "y": 1740,
+    "y": 1620,
     "wires": []
   },
   {
@@ -772,7 +734,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 1800,
+    "y": 1680,
     "wires": [
       [
         "dm_cam"
@@ -794,7 +756,7 @@
     "resendOnRefresh": true,
     "templateScope": "local",
     "x": 640,
-    "y": 1860,
+    "y": 1740,
     "wires": [
       []
     ]
@@ -813,7 +775,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 1920,
+    "y": 1800,
     "wires": [
       [
         "dm_toast"
@@ -833,7 +795,7 @@
     "topic": "DeskMate",
     "name": "reminder",
     "x": 640,
-    "y": 1980,
+    "y": 1860,
     "wires": []
   },
   {
@@ -850,7 +812,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 2040,
+    "y": 1920,
     "wires": [
       [
         "dm_cs_out"
@@ -867,7 +829,7 @@
     "retain": "",
     "broker": "dm_cs",
     "x": 640,
-    "y": 2100,
+    "y": 1980,
     "wires": []
   }
 ]

@@ -40,8 +40,7 @@ msg.payload = [
            v => v + ' ppm · ' + body.temp + ' °C · ' + body.hum + ' %'),
     sensor('Distance (HC-SR04)', 'body', body, 'dist_cm', v => v + ' cm'),
     sensor('Light (photoresistor)', 'body', body, 'light', v => String(v)),
-    sensor('Table edge (TCRT5000)', 'body', body, 'edge', v => v ? 'EDGE: no table below!' : 'table below'),
-    sensor('Mic on body (INMP441)', 'body', body, 'mic', v => String(v)),
+    sensor('Table edge (TCRT5000)', 'body', body, 'edge', v => (v ? 'EDGE: no table below!' : 'table below') + ' (IR ' + body.ir + ')'),
     board('Head ESP32-S3 CAM', 'head', ''),
     sensor('Mic on head (INMP441)', 'head', head, 'mic', v => String(v)),
 ];
@@ -87,7 +86,7 @@ const chart = (id, group, order, label, ymin, ymax) => ({
 });
 const button = (id, group, order, label, topic, payload) => ({
   id, type: 'ui_button', z: TAB, group, order, width: 2, height: 1, label, tooltip: '', color: '', bgcolor: '',
-  payload, payloadType: 'json', topic, topicType: 'str', ...at(150), wires: [['dm_out']],
+  payload, payloadType: 'json', topic, topicType: 'str', ...at(150), wires: [['dm_pub']],
 });
 
 const GROUPS = [
@@ -115,7 +114,7 @@ const flow = [
 
   // ---- module status table ----
   mqttIn('dm_in_status', ROOT + '+/status', 'utf8', ['dm_fn']),
-  mqttIn('dm_in_sensors', ROOT + 'body/sensors', 'json', ['dm_fn', 'dm_co2', 'dm_temp', 'dm_hum', 'dm_dist', 'dm_light', 'dm_mic']),
+  mqttIn('dm_in_sensors', ROOT + 'body/sensors', 'json', ['dm_fn', 'dm_co2', 'dm_temp', 'dm_hum', 'dm_dist', 'dm_light']),
   mqttIn('dm_in_sound', ROOT + 'head/sound', 'json', ['dm_fn', 'dm_hmic']),
   { id: 'dm_tick', type: 'inject', z: TAB, name: 'every 2 s', repeat: '2', once: true, onceDelay: '1', topic: '',
     payload: '', payloadType: 'date', props: [{ p: 'payload' }], ...at(150), wires: [['dm_fn']] },
@@ -137,7 +136,6 @@ const flow = [
   gauge('dm_dist_g', 'dm_g_desk', 1, 'Distance to you', 'cm', 0, 200, 40, 41),
   fieldFn('dm_light', 'light', ['dm_light_c']),
   chart('dm_light_c', 'dm_g_desk', 2, 'Light (0-4095)', '0', ''),
-  fieldFn('dm_mic', 'mic', ['dm_mic_c']),
   { id: 'dm_hmic', type: 'change', z: TAB, name: 'head mic', rules: [{ t: 'set', p: 'payload', pt: 'msg', to: 'payload.mic', tot: 'msg' }],
     ...at(380), wires: [['dm_mic_c']] },
   chart('dm_mic_c', 'dm_g_desk', 3, 'Sound level', '0', ''),
@@ -151,10 +149,7 @@ const flow = [
   button('dm_b_chirp', 'dm_g_ctrl', 6, '🐦 Chirp', ROOT + 'head/cmd', '{"buzzer":"chirp"}'),
   { id: 'dm_mute', type: 'ui_switch', z: TAB, group: 'dm_g_ctrl', order: 7, width: 4, height: 1, label: 'Mute buzzer',
     passthru: false, topic: ROOT + 'head/cmd', topicType: 'str', onvalue: '{"mute":true}', onvalueType: 'json',
-    offvalue: '{"mute":false}', offvalueType: 'json', ...at(150), wires: [['dm_out']] },
-  // shortcut: buzzer commands also go to body/cmd until the buzzer has moved to the head board
-  { id: 'dm_out', type: 'function', z: TAB, name: 'also to body', outputs: 1, ...at(400), wires: [['dm_pub']],
-    func: "node.send(msg);\nif (msg.topic.endsWith('head/cmd')) node.send({ topic: msg.topic.replace('head/cmd', 'body/cmd'), payload: msg.payload });\nreturn null;" },
+    offvalue: '{"mute":false}', offvalueType: 'json', ...at(150), wires: [['dm_pub']] },
   { id: 'dm_pub', type: 'mqtt out', z: TAB, name: 'commands', topic: '', qos: '1', retain: 'false', broker: 'dm_broker', ...at(640), wires: [] },
 
   // ---- head camera: the head publishes its IP (retained), the page shows its MJPEG stream ----

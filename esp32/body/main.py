@@ -1,18 +1,17 @@
 # DeskMate body node (ESP32-WROOM-32, MicroPython)
 # Publishes all sensor readings as one JSON message every 5 s, and obeys
-# buzzer / face commands. Needs wifi_config.py, scd41.py and lib/ssd1306.py on the board.
+# face commands. Needs wifi_config.py, scd41.py and lib/ssd1306.py on the board.
 #
 # Wiring (see README): OLED + SCD41 on I2C SDA=21 SCL=22, HC-SR04 TRIG=23 ECHO=34
-# (through a 1k/2k divider), photoresistor=35, INMP441 mic SCK=32 WS=33 SD=36,
-# TCRT5000 edge sensor DO=39, passive buzzer=4.
-import array
+# (VCC 3.3 V, no divider), photoresistor=35, TCRT5000 edge sensor AO=39.
+# The mic and buzzer live on the head board (esp32/head).
 import json
 import time
 
 import machine
 import network
 import ssl
-from machine import ADC, I2C, I2S, PWM, Pin
+from machine import ADC, I2C, Pin
 from umqtt.simple import MQTTClient
 
 import ssd1306
@@ -36,11 +35,8 @@ i2c = I2C(0, sda=Pin(21), scl=Pin(22), freq=100_000)
 trig = Pin(23, Pin.OUT, value=0)
 echo = Pin(34, Pin.IN)
 light_adc = ADC(Pin(35), atten=ADC.ATTN_11DB)  # ADC1 pins keep working while Wi-Fi is on
-edge_ir = Pin(39, Pin.IN)  # TCRT5000 DO: 0 = sees the table, 1 = no reflection (edge)
-mic = I2S(0, sck=Pin(32), ws=Pin(33), sd=Pin(36), mode=I2S.RX, bits=32,
-          format=I2S.MONO, rate=16000, ibuf=8000)  # INMP441, L/R pin tied to GND
-mic_buf = array.array("i", bytes(4 * 800))  # 800 samples = 50 ms at 16 kHz
-buzzer = PWM(Pin(4), freq=1000, duty_u16=0)
+ir_adc = ADC(Pin(39), atten=ADC.ATTN_11DB)  # TCRT5000 AO: higher = less light reflected
+EDGE_IR_THRESHOLD = 2000  # shortcut: placeholder, set from the table / edge calibration readings
 
 found = i2c.scan()
 print("I2C devices:", [hex(a) for a in found])
@@ -53,7 +49,6 @@ if scd:
         print("SCD41 start failed:", e)
         scd = None
 
-muted = False
 face_name = "happy"
 
 
@@ -69,10 +64,9 @@ def read_distance_cm():
     return None if t < 0 else round(t / 58.0, 1)
 
 
-def read_mic_level():
-    """Loudness over 50 ms as the peak-to-peak of the INMP441 samples, scaled to about 0-65535."""
-    mic.readinto(mic_buf)
-    return (max(mic_buf) - min(mic_buf)) >> 16  # samples are 24-bit values in the top of 32 bits
+def read_ir():
+    """TCRT5000 analog level 0-4095, averaged over 16 samples."""
+    return sum(ir_adc.read() for _ in range(16)) // 16
 
 
 def read_light():
@@ -93,28 +87,7 @@ def safe(read_fn):
         return None
 
 
-# ---------------- actuators ----------------
-TONES = {
-    "alert": [(1800, 150), (0, 80), (1800, 150), (0, 80), (1800, 300)],
-    "chirp": [(2500, 60), (3200, 60)],
-    "ok": [(1200, 100), (1600, 150)],
-}
-
-
-def beep(name):
-    """Play a named tone pattern on the passive buzzer (blocks for well under 1 s)."""
-    if muted:
-        return
-    for freq, ms in TONES.get(name, []):
-        if freq:
-            buzzer.freq(freq)
-            buzzer.duty_u16(32768)
-        else:
-            buzzer.duty_u16(0)
-        time.sleep_ms(ms)
-    buzzer.duty_u16(0)
-
-
+# ---------------- display ----------------
 def draw_face(name, line=""):
     """Draw one of: happy, sleepy, worried, sad (plus an optional text line) on the OLED."""
     global face_name
@@ -143,20 +116,15 @@ def draw_face(name, line=""):
 
 
 def on_cmd(topic, msg):
-    """Handle a JSON command such as {"buzzer":"alert"}, {"face":"sleepy"} or {"mute":true}."""
-    global muted
+    """Handle a JSON command such as {"face":"sleepy"}. Buzzer commands go to the head board."""
     print("cmd:", msg)
     try:
         cmd = json.loads(msg)
     except ValueError:
         print("bad cmd JSON")
         return
-    if "mute" in cmd:
-        muted = bool(cmd["mute"])
     if "face" in cmd:
         draw_face(cmd["face"])
-    if "buzzer" in cmd:
-        beep(cmd["buzzer"])
 
 
 # ---------------- network ----------------
@@ -194,7 +162,6 @@ def connect():
                 client = c
                 print("MQTT OK, publishing to", T_SENSORS)
                 draw_face("happy", wlan.ifconfig()[0])
-                beep("ok")
                 return
         except Exception as e:
             print("connect failed:", e)
@@ -227,14 +194,15 @@ while True:
 
     if time.ticks_diff(time.ticks_ms(), last_send) >= SEND_EVERY_MS:
         last_send = time.ticks_ms()
+        ir = safe(read_ir)
         reading = {
             "co2": co2,
             "temp": temp,
             "hum": hum,
             "dist_cm": safe(read_distance_cm),
             "light": safe(read_light),
-            "mic": safe(read_mic_level),
-            "edge": edge_ir.value() == 1,
+            "ir": ir,
+            "edge": None if ir is None else ir > EDGE_IR_THRESHOLD,
         }
         msg = json.dumps(reading)
         print(msg)
