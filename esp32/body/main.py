@@ -109,29 +109,98 @@ def safe(read_fn):
 
 
 # ---------------- display ----------------
+# Each face = (eyes, brows, mouth). Eye centres are x 40 and 88, y 22; the mouth sits around y 44.
+# ellipse quadrant masks: 0b0011 = top half, 0b1100 = bottom half.
+FACES = {
+    "happy":     ("round", None, "smile"),
+    "sleepy":    ("closed", None, "flat"),
+    "sad":       ("round", "sad", "frown"),
+    "worried":   ("tall", "sad", "wavy"),
+    "angry":     ("round", "angry", "frown"),
+    "curious":   ("curious", "raised", "o"),
+    "silly":     ("wink", None, "tongue"),
+    "disgusted": ("squint", "angry", "wavy"),
+    "scared":    ("pupils", "sad", "big_o"),
+    "nervous":   ("round", "sad", "teeth"),
+    "relaxed":   ("arcs", None, "smile"),
+}
+
+
+def _eyes(o, kind):
+    for x in (40, 88):
+        if kind == "closed":
+            o.fill_rect(x - 10, 22, 20, 3, 1)
+        elif kind == "tall":
+            o.ellipse(x, 22, 9, 13, 1, True)
+        elif kind == "squint":  # eyes half shut
+            o.ellipse(x, 24, 10, 5, 1, True, 0b1100)
+        elif kind == "pupils":  # wide open, small pupils
+            o.ellipse(x, 22, 11, 12, 1)
+            o.fill_rect(x - 2, 20, 4, 4, 1)
+        elif kind == "arcs":  # content, eyes closed upward ^ ^
+            o.ellipse(x, 26, 10, 7, 1, False, 0b0011)
+        elif kind == "wink" and x == 88:
+            o.line(78, 22, 98, 22, 1)
+            o.line(78, 22, 90, 16, 1)
+        elif kind == "curious" and x == 88:
+            o.ellipse(x, 22, 6, 7, 1, True)  # one eye smaller
+        else:
+            o.ellipse(x, 22, 9, 11, 1, True)
+
+
+def _brows(o, kind):
+    if kind == "sad":  # inner ends up
+        o.line(28, 8, 48, 4, 1)
+        o.line(80, 4, 100, 8, 1)
+    elif kind == "angry":  # inner ends down
+        o.line(28, 3, 48, 9, 1)
+        o.line(80, 9, 100, 3, 1)
+    elif kind == "raised":  # one brow up
+        o.line(30, 7, 50, 7, 1)
+        o.line(78, 2, 98, 5, 1)
+
+
+def _mouth(o, kind):
+    if kind == "smile":
+        o.ellipse(64, 40, 16, 8, 1, True, 0b1100)
+    elif kind == "frown":
+        o.ellipse(64, 50, 16, 8, 1, True, 0b0011)
+    elif kind == "o":
+        o.ellipse(64, 46, 4, 4, 1)
+    elif kind == "big_o":
+        o.ellipse(64, 46, 7, 8, 1, True)
+    elif kind == "tongue":
+        o.ellipse(64, 40, 16, 8, 1, True, 0b1100)
+        o.ellipse(70, 49, 5, 5, 1, False, 0b1100)
+    elif kind == "teeth":  # clenched grin
+        o.rect(48, 40, 32, 10, 1)
+        o.hline(48, 45, 32, 1)
+        for x in range(54, 80, 6):
+            o.vline(x, 40, 10, 1)
+    elif kind == "wavy":
+        for i in range(8):
+            x = 48 + i * 4
+            o.line(x, 44 + (i % 2) * 4, x + 4, 44 + ((i + 1) % 2) * 4, 1)
+    else:
+        o.fill_rect(54, 42, 20, 3, 1)
+
+
 def draw_face(name, line=""):
-    """Draw one of: happy, sleepy, worried, sad (plus an optional text line) on the OLED."""
+    """Draw a face from FACES (unknown names fall back to happy) plus an optional text line."""
     global face_name
+    if name not in FACES:
+        name = "happy"
     face_name = name
     if not oled:
         return
     o = oled
     o.fill(0)
-    if name == "sleepy":  # closed eyes
-        o.fill_rect(30, 22, 20, 3, 1)
-        o.fill_rect(78, 22, 20, 3, 1)
-    else:
-        o.ellipse(40, 22, 9, 11 if name != "worried" else 13, 1, True)
-        o.ellipse(88, 22, 9, 11 if name != "worried" else 13, 1, True)
-    if name == "worried":  # slanted brows
-        o.line(28, 6, 48, 10, 1)
-        o.line(100, 6, 80, 10, 1)
-    if name == "happy":
-        o.ellipse(64, 40, 16, 8, 1, True, 0b1100)  # bottom half = smile
-    elif name == "sad":
-        o.ellipse(64, 50, 16, 8, 1, True, 0b0011)  # top half = frown
-    else:
-        o.fill_rect(54, 42, 20, 3, 1)
+    eyes, brows, mouth = FACES[name]
+    _eyes(o, eyes)
+    _brows(o, brows)
+    _mouth(o, mouth)
+    if name == "nervous":  # sweat drop
+        o.ellipse(112, 14, 3, 5, 1, True)
     o.text(line[:16], 0, 56)
     try:
         o.show()
