@@ -37,13 +37,22 @@ PC side first (cheap), motion on Monday 12/21:
 13. [ ] Come-to-me: after a reminder is ignored for 2 min, the robot drives toward the user (face position), stops at 30 cm
 14. [ ] Tests T1-T10 + new ones, diagrams, slides, video (Tue 12/22)
 
-## Wiring: the SOLDERED perfboard is the source of truth (user decision 2026-12-20)
-All firmware, config and tests must follow it, not the sensor pins we used on the breadboard.
-UNRESOLVED, ask the user before touching firmware pins:
-- The car rebuild guide has rear driver RL 18/19/23 and RR 4/16/17, OLED on 21/22, battery sense 34, spare 13.
-  Other notes say the rear driver was soldered on 21/22 with servos on 15/5. Which one is soldered?
-- Which board is soldered: the current 30-pin body has a BROKEN GPIO27 (the FL motor needs it).
-- Pins that conflict with today's sensors: HC-SR04 TRIG 23, ECHO 34, I2C 21/22 (OLED + SCD41).
-  Move the sensors to free pins (13, 36, 39 and 35 are input-capable and free in the guide) once the real map is known.
-- Pan-tilt servos: GPIO 15/5 (older guide) vs head S3 GPIO 41/42 (my guess). Use whatever is soldered.
-Once the user confirms: update esp32/body/main.py pins, this file, the tests and the slides in one commit.
+## Wiring: the SOLDERED perfboard is the source of truth (DeskMate perfboard soldering guide)
+Body board: 30-pin ESP-WROOM-32. GPIO27 is broken and unused.
+
+| GPIO | Use |
+|---|---|
+| 25, 26, 4, 14, 32, 33 | Front TB6612 (soldered) |
+| 18, 19, 21, 22, 23, 16 | Rear TB6612 (soldered) |
+| 15 / 5 | Pan / tilt servo (soldered) |
+| 34 | Battery divider (soldered) |
+| 13 / 17 | I2C SDA / SCL: OLED (soldered) + SCD41 on the same bus |
+| 2 | HC-SR04 TRIG (old mic header pin D2) |
+| 36 (VP) | HC-SR04 ECHO (input-only, 3.3 V sensor so no divider) |
+| 35 | Photoresistor (old mic header pin D35) |
+| 39 (VN) | TCRT5000 AO edge sensor |
+| 12 | Free: boot strapping pin, keep empty |
+
+The mic and buzzer moved to the head S3 on 2026-12-19, so the body's mic header (D2, D12, D35) is reused for TRIG and the light sensor.
+esp32/body/main.py already uses these pins (commit after a35d914). Upload it only after the sensors are moved
+onto the perfboard: on the breadboard pins it would read nothing.

@@ -2,8 +2,10 @@
 # Publishes all sensor readings as one JSON message every 5 s, and obeys
 # face commands. Needs wifi_config.py, scd41.py and lib/ssd1306.py on the board.
 #
-# Wiring (see README): OLED + SCD41 on I2C SDA=21 SCL=22, HC-SR04 TRIG=23 ECHO=34
-# (VCC 3.3 V, no divider), photoresistor=35, TCRT5000 edge sensor AO=39.
+# Wiring follows the soldered perfboard (30-pin board, GPIO27 broken and unused; NEXT_STEPS.md has the full map).
+# Motors: front driver 25/26/4/14/32/33, rear driver 18/19/21/22/23/16; servos pan 15, tilt 5; battery 34.
+# Sensors: OLED + SCD41 on I2C SDA=13 SCL=17, HC-SR04 TRIG=2 ECHO=36 (VCC 3.3 V, no divider),
+# photoresistor=35, TCRT5000 edge sensor AO=39. GPIO12 stays free (boot strapping pin).
 # The mic and buzzer live on the head board (esp32/head).
 import framebuf
 import json
@@ -33,17 +35,18 @@ SEND_EVERY_MS = 5000
 
 # ---------------- hardware ----------------
 # Free the bus first: a device left mid-byte by a reset can hold SDA low until it gets 9 clocks
-scl_pin = Pin(22, Pin.OUT, value=1)
+SDA, SCL, TRIG, ECHO, LIGHT, IR = 13, 17, 2, 36, 35, 39
+scl_pin = Pin(SCL, Pin.OUT, value=1)
 for _ in range(9):
     scl_pin.value(0)
     time.sleep_us(5)
     scl_pin.value(1)
     time.sleep_us(5)
-i2c = I2C(0, sda=Pin(21), scl=Pin(22), freq=100_000)
-trig = Pin(23, Pin.OUT, value=0)
-echo = Pin(34, Pin.IN)
-light_adc = ADC(Pin(35), atten=ADC.ATTN_11DB)  # ADC1 pins keep working while Wi-Fi is on
-ir_adc = ADC(Pin(39), atten=ADC.ATTN_11DB)  # TCRT5000 AO: higher = less light reflected
+i2c = I2C(0, sda=Pin(SDA), scl=Pin(SCL), freq=100_000)
+trig = Pin(TRIG, Pin.OUT, value=0)
+echo = Pin(ECHO, Pin.IN)
+light_adc = ADC(Pin(LIGHT), atten=ADC.ATTN_11DB)  # ADC1 pins keep working while Wi-Fi is on
+ir_adc = ADC(Pin(IR), atten=ADC.ATTN_11DB)  # TCRT5000 AO: higher = less light reflected
 # Edge threshold: the dashboard's calibrate buttons store the IR level over the table and over the edge in ir_cal.json
 try:
     ir_cal = json.load(open("ir_cal.json"))
