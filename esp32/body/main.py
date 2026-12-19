@@ -5,6 +5,7 @@
 # Wiring (see README): OLED + SCD41 on I2C SDA=21 SCL=22, HC-SR04 TRIG=23 ECHO=34
 # (VCC 3.3 V, no divider), photoresistor=35, TCRT5000 edge sensor AO=39.
 # The mic and buzzer live on the head board (esp32/head).
+import framebuf
 import json
 import time
 
@@ -124,7 +125,33 @@ FACES = {
     "nervous":   ("round", "sad", "teeth"),
     "relaxed":   ("arcs", None, "smile"),
     "shy":       ("away", None, "small_smile"),
+    "straining": ("squeeze", "angry", "teeth"),
+    "panic":     ("pupils", "sad", "big_o"),
+    "grossed_out": ("pupils", "angry", "wavy"),
+    "broke":     ("dollar", "sad", "frown"),
+    "in_love":   ("hearts", None, "smile"),
+    "stinky":    ("squint", "angry", "wavy"),
 }
+
+
+def _big_char(o, ch, x, y, s):
+    """Draw one 8x8 font character scaled up s times, top-left at (x, y)."""
+    fb = framebuf.FrameBuffer(bytearray(8), 8, 8, framebuf.MONO_HLSB)
+    fb.text(ch, 0, 0, 1)
+    for yy in range(8):
+        for xx in range(8):
+            if fb.pixel(xx, yy):
+                o.fill_rect(x + xx * s, y + yy * s, s, s, 1)
+
+
+def _sweat(o, x, y):
+    o.ellipse(x, y, 3, 5, 1, True)
+
+
+def _blush(o):
+    for x in (26, 74):
+        for dx in (0, 6, 12):
+            o.line(x + dx, 40, x + dx + 4, 35, 1)
 
 
 def _eyes(o, kind):
@@ -143,6 +170,17 @@ def _eyes(o, kind):
         elif kind == "wink" and x == 88:
             o.line(78, 22, 98, 22, 1)
             o.line(78, 22, 90, 16, 1)
+        elif kind == "squeeze":  # squeezed shut: > <
+            d = 8 if x == 40 else -8
+            o.line(x - d, 14, x + d, 22, 1)
+            o.line(x + d, 22, x - d, 30, 1)
+        elif kind == "dollar":
+            _big_char(o, "$", x - 8, 12, 2)
+        elif kind == "hearts":
+            o.ellipse(x - 5, 18, 5, 5, 1, True)
+            o.ellipse(x + 5, 18, 5, 5, 1, True)
+            for i in range(10):
+                o.hline(x - 10 + i, 20 + i, 21 - 2 * i, 1)
         elif kind == "away":  # small eyes glancing down and to the side
             o.ellipse(x - 5, 25, 6, 7, 1, True)
         elif kind == "curious" and x == 88:
@@ -204,12 +242,24 @@ def draw_face(name, line=""):
     _eyes(o, eyes)
     _brows(o, brows)
     _mouth(o, mouth)
-    if name == "shy":  # blush marks under both eyes
-        for x in (26, 74):
-            for dx in (0, 6, 12):
-                o.line(x + dx, 40, x + dx + 4, 35, 1)
-    if name == "nervous":  # sweat drop
-        o.ellipse(112, 14, 3, 5, 1, True)
+    if name in ("shy", "in_love", "straining"):  # blush marks (a red face, in one colour)
+        _blush(o)
+    if name in ("nervous", "straining", "panic"):  # sweat drop
+        _sweat(o, 112, 14)
+    if name in ("straining", "panic"):
+        _sweat(o, 16, 14)
+        _sweat(o, 118, 32)
+    if name == "broke":  # tears
+        for x in (36, 44, 84, 92):
+            o.vline(x, 32, 8, 1)
+    if name == "grossed_out":  # shock marks
+        _big_char(o, "!", 108, 4, 2)
+    if name == "stinky":  # wrinkled nose and stink lines
+        o.line(60, 30, 64, 27, 1)
+        o.line(64, 27, 68, 30, 1)
+        for x in (108, 116):
+            for i in range(5):
+                o.line(x + (i % 2) * 3, 34 - i * 6, x + ((i + 1) % 2) * 3, 28 - i * 6, 1)
     o.text(line[:16], 0, 56)
     try:
         o.show()
