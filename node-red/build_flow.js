@@ -84,9 +84,9 @@ const chart = (id, group, order, label, ymin, ymax) => ({
   xformat: 'HH:mm', interpolate: 'linear', ymin, ymax, removeOlder: '30', removeOlderUnit: '60',
   removeOlderPoints: '', useOldStyle: false, outputs: 1, ...at(620), wires: [[]],
 });
-const button = (id, group, order, label, topic, payload, width = 2) => ({
+const button = (id, group, order, label, topic, payload, width = 2, to = 'dm_pub') => ({
   id, type: 'ui_button', z: TAB, group, order, width, height: 1, label, tooltip: '', color: '', bgcolor: '',
-  payload, payloadType: 'json', topic, topicType: 'str', ...at(150), wires: [['dm_pub']],
+  payload, payloadType: 'json', topic, topicType: 'str', ...at(150), wires: [[to]],
 });
 
 const GROUPS = [
@@ -156,11 +156,52 @@ const flow = [
   { id: 'dm_pub', type: 'mqtt out', z: TAB, name: 'commands', topic: '', qos: '1', retain: 'false', broker: 'dm_broker', ...at(640), wires: [] },
 
   // ---- head camera: the head publishes its IP (retained), the page shows its MJPEG stream ----
-  mqttIn('dm_in_ip', ROOT + 'head/ip', 'utf8', ['dm_cam']),
+  mqttIn('dm_in_ip', ROOT + 'head/ip', 'utf8', ['dm_cam', 'dm_ip_store']),
   { id: 'dm_cam', type: 'ui_template', z: TAB, group: 'dm_g_cam', name: 'camera', order: 1, width: 8, height: 6,
     format: '<div ng-if="!msg.payload">Waiting for the head camera…</div>\n<img ng-if="msg.payload" ng-src="http://{{msg.payload}}/stream" style="width:100%">',
     storeOutMessages: true, fwdInMessages: false, resendOnRefresh: true, templateScope: 'local', ...at(640), wires: [[]] },
 
+  // ---- record the head camera + mic to an MP4 on this PC (ffmpeg must be on PATH) ----
+  { id: 'dm_g_rec', type: 'ui_group', name: 'Record', tab: 'dm_ui_tab', order: 6, disp: true, width: 8, collapse: false },
+  button('dm_b_rec', 'dm_g_rec', 1, '⏺ Record', 'record', '"start"', 4, 'dm_rec_fn'),
+  button('dm_b_stop', 'dm_g_rec', 2, '⏹ Stop', 'record', '"stop"', 4, 'dm_rec_fn'),
+  // Spawns ffmpeg itself (not the exec node: on Windows that kills only cmd.exe, and ffmpeg keeps running).
+  // Stop sends "q" so ffmpeg finishes the MP4 properly and it opens in any player.
+  { id: 'dm_rec_fn', type: 'function', z: TAB, name: 'record with ffmpeg', outputs: 1, ...at(400), wires: [['dm_rec_status']],
+    libs: [{ var: 'cp', module: 'child_process' }],
+    func: `const proc = context.get('proc');
+if (msg.payload === 'stop') {
+    if (!proc) return { payload: 'Not recording' };
+    proc.stdin.write('q');
+    return { payload: 'Finishing the file…' };
+}
+if (proc) return { payload: 'Already recording ' + context.get('file') };
+const ip = flow.get('head_ip');
+if (!ip) return { payload: 'Head camera not online' };
+const t = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '_');
+const file = env.get('USERPROFILE') + '\\\\Videos\\\\DeskMate\\\\deskmate_' + t + '.mp4';
+const args = ['-hide_banner', '-loglevel', 'error', '-y',
+    // video gets arrival-time stamps (the frame rate varies); audio is timed by its sample count
+    '-probesize', '32', '-analyzeduration', '0', '-use_wallclock_as_timestamps', '1', '-f', 'mjpeg', '-i', 'http://' + ip + '/stream',
+    '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', 'http://' + ip + '/audio',
+    '-t', '600',  // 10 min cap
+    '-vf', 'scale=out_range=tv', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-af', 'volume=4',
+    '-movflags', '+faststart', file];
+const p = cp.spawn('ffmpeg', args, { windowsHide: true });
+let err = '';
+p.stderr.on('data', (d) => { err += d; });
+p.on('error', (e) => node.send({ payload: 'Could not start ffmpeg: ' + e.message }));
+p.on('exit', (code) => {
+    context.set('proc', null);
+    node.send({ payload: code === 0 ? 'Saved ' + file : 'ffmpeg failed (' + code + '): ' + err.trim().slice(0, 150) });
+});
+context.set('proc', p);
+context.set('file', file);
+return { payload: 'Recording → ' + file };` },
+  { id: 'dm_rec_status', type: 'ui_text', z: TAB, group: 'dm_g_rec', order: 3, width: 8, height: 1, name: 'record status',
+    label: '', format: '{{msg.payload}}', layout: 'row-left', ...at(1080), wires: [] },
+  { id: 'dm_ip_store', type: 'change', z: TAB, name: 'remember head IP', rules: [{ t: 'set', p: 'head_ip', pt: 'flow', to: 'payload', tot: 'msg' }],
+    ...at(400), wires: [[]] },
   // ---- PC reminders (Sunday's Python) as pop-up notifications ----
   mqttIn('dm_in_alert', ROOT + 'pc/alert', 'utf8', ['dm_toast']),
   { id: 'dm_toast', type: 'ui_toast', z: TAB, position: 'top right', displayTime: '6', highlight: '#d64545', outputs: 0,

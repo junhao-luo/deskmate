@@ -1,6 +1,7 @@
 # DeskMate head node (Freenove ESP32-S3 WROOM CAM, MicroPython with the camera module)
 # Firmware: firmware-v1.29.0-FREENOVE_ESP32S3_CAM.bin from cnadler86/micropython-camera-API.
 # - Streams the camera as MJPEG on http://<board-ip>/stream (a single JPEG on /snap)
+# - Streams the mic as raw audio on http://<board-ip>/audio (16 kHz, 16-bit, mono, little-endian)
 # - Publishes the INMP441 sound level to .../head/sound every second
 # - Plays buzzer tones on .../head/cmd, and keeps .../head/status online/offline (LWT)
 # Wiring: INMP441 SCK=14 WS=21 SD=47 (L/R to GND, VDD to 3.3 V), passive buzzer + on GPIO 1.
@@ -8,6 +9,8 @@ import array
 import asyncio
 import json
 import time
+
+import micropython
 
 import network
 import ssl
@@ -30,8 +33,13 @@ CLIENT_ID = b"D1478289-deskmate-head"
 
 cam = Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.VGA, jpeg_quality=80, fb_count=2)
 mic = I2S(0, sck=Pin(14), ws=Pin(21), sd=Pin(47), mode=I2S.RX, bits=32,
-          format=I2S.MONO, rate=16000, ibuf=8000)
-mic_buf = array.array("i", bytes(4 * 800))  # 800 samples = 50 ms at 16 kHz
+          format=I2S.MONO, rate=16000, ibuf=16000)
+CHUNK = 512  # samples per read = 32 ms at 16 kHz
+mic_buf = array.array("i", bytes(4 * CHUNK))
+pcm_buf = bytearray(2 * CHUNK)
+pcm_view = memoryview(pcm_buf)
+audio_clients = []  # writers of open /audio requests
+sound_level = 0  # loudest peak-to-peak in the last second, 0-65535
 buzzer = PWM(Pin(1), freq=1000, duty_u16=0)
 
 # Onboard RGB LED (WS2812 on GPIO 48) and blue LED (GPIO 2) off, so they don't light up the camera image
@@ -63,10 +71,35 @@ async def beep(name):
     buzzer.duty_u16(0)
 
 
-def read_sound_level():
-    """Loudness over 50 ms as the peak-to-peak of the INMP441 samples, scaled to about 0-65535."""
-    mic.readinto(mic_buf)
-    return (max(mic_buf) - min(mic_buf)) >> 16  # samples are 24-bit values in the top of 32 bits
+@micropython.viper
+def to_pcm16(src: ptr32, dst: ptr16, n: int):
+    """32-bit I2S samples (24-bit value in the top bits) to 16-bit PCM with 4x gain, clipped."""
+    for i in range(n):
+        v = src[i] >> 14
+        if v > 32767:
+            v = 32767
+        elif v < -32768:
+            v = -32768
+        dst[i] = v
+
+
+async def audio_task():
+    """Read the mic all the time: keep the sound level and feed every /audio listener."""
+    global sound_level
+    reader = asyncio.StreamReader(mic)
+    while True:
+        n = await reader.readinto(mic_buf) // 4  # may be fewer samples than the buffer holds
+        if not n:
+            continue
+        sound_level = max(sound_level, (max(mic_buf) - min(mic_buf)) >> 16)
+        if audio_clients:
+            to_pcm16(mic_buf, pcm_buf, n)
+            for w in audio_clients[:]:
+                try:
+                    w.write(pcm_view[:2 * n])
+                    await asyncio.wait_for_ms(w.drain(), 300)  # a stalled listener must not freeze the mic
+                except Exception:
+                    audio_clients.remove(w)  # listener went away
 
 
 def on_cmd(topic, msg):
@@ -126,6 +159,7 @@ async def connect():
 
 async def mqtt_task():
     """Publish the sound level every second and poll for commands every 100 ms."""
+    global sound_level
     await connect()
     last = time.ticks_ms()
     while True:
@@ -133,7 +167,8 @@ async def mqtt_task():
             client.check_msg()
             if time.ticks_diff(time.ticks_ms(), last) >= 1000:
                 last = time.ticks_ms()
-                client.publish(T_SOUND, json.dumps({"mic": read_sound_level()}))
+                client.publish(T_SOUND, json.dumps({"mic": sound_level}))
+                sound_level = 0
         except Exception as e:
             print("MQTT lost:", e)
             await connect()
@@ -142,11 +177,18 @@ async def mqtt_task():
 
 # ---------------- camera web server ----------------
 async def handle_http(reader, writer):
-    """Serve /stream (MJPEG for an <img> tag) or /snap (one JPEG)."""
+    """Serve /stream (MJPEG for an <img> tag), /audio (raw PCM) or /snap (one JPEG)."""
     try:
         request = await reader.readline()
         while await reader.readline() not in (b"\r\n", b""):
             pass  # skip headers
+        if b"/audio" in request:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\r\n")
+            await writer.drain()
+            audio_clients.append(writer)
+            while writer in audio_clients:  # audio_task writes; it drops the writer when the client leaves
+                await asyncio.sleep_ms(500)
+            return
         if b"/stream" in request:
             writer.write(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\n"
                          b"Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n")
@@ -172,6 +214,7 @@ async def handle_http(reader, writer):
 
 async def main():
     asyncio.create_task(mqtt_task())
+    asyncio.create_task(audio_task())
     await asyncio.start_server(handle_http, "0.0.0.0", 80)
     while True:
         await asyncio.sleep(3600)

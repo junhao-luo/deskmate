@@ -785,7 +785,8 @@
     "y": 1800,
     "wires": [
       [
-        "dm_cam"
+        "dm_cam",
+        "dm_ip_store"
       ]
     ]
   },
@@ -810,6 +811,121 @@
     ]
   },
   {
+    "id": "dm_g_rec",
+    "type": "ui_group",
+    "name": "Record",
+    "tab": "dm_ui_tab",
+    "order": 6,
+    "disp": true,
+    "width": 8,
+    "collapse": false
+  },
+  {
+    "id": "dm_b_rec",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_rec",
+    "order": 1,
+    "width": 4,
+    "height": 1,
+    "label": "⏺ Record",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "\"start\"",
+    "payloadType": "json",
+    "topic": "record",
+    "topicType": "str",
+    "x": 150,
+    "y": 1920,
+    "wires": [
+      [
+        "dm_rec_fn"
+      ]
+    ]
+  },
+  {
+    "id": "dm_b_stop",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_rec",
+    "order": 2,
+    "width": 4,
+    "height": 1,
+    "label": "⏹ Stop",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "\"stop\"",
+    "payloadType": "json",
+    "topic": "record",
+    "topicType": "str",
+    "x": 150,
+    "y": 1980,
+    "wires": [
+      [
+        "dm_rec_fn"
+      ]
+    ]
+  },
+  {
+    "id": "dm_rec_fn",
+    "type": "function",
+    "z": "dm_tab",
+    "name": "record with ffmpeg",
+    "outputs": 1,
+    "x": 400,
+    "y": 2040,
+    "wires": [
+      [
+        "dm_rec_status"
+      ]
+    ],
+    "libs": [
+      {
+        "var": "cp",
+        "module": "child_process"
+      }
+    ],
+    "func": "const proc = context.get('proc');\nif (msg.payload === 'stop') {\n    if (!proc) return { payload: 'Not recording' };\n    proc.stdin.write('q');\n    return { payload: 'Finishing the file…' };\n}\nif (proc) return { payload: 'Already recording ' + context.get('file') };\nconst ip = flow.get('head_ip');\nif (!ip) return { payload: 'Head camera not online' };\nconst t = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '_');\nconst file = env.get('USERPROFILE') + '\\\\Videos\\\\DeskMate\\\\deskmate_' + t + '.mp4';\nconst args = ['-hide_banner', '-loglevel', 'error', '-y',\n    // video gets arrival-time stamps (the frame rate varies); audio is timed by its sample count\n    '-probesize', '32', '-analyzeduration', '0', '-use_wallclock_as_timestamps', '1', '-f', 'mjpeg', '-i', 'http://' + ip + '/stream',\n    '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', 'http://' + ip + '/audio',\n    '-t', '600',  // 10 min cap\n    '-vf', 'scale=out_range=tv', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-af', 'volume=4',\n    '-movflags', '+faststart', file];\nconst p = cp.spawn('ffmpeg', args, { windowsHide: true });\nlet err = '';\np.stderr.on('data', (d) => { err += d; });\np.on('error', (e) => node.send({ payload: 'Could not start ffmpeg: ' + e.message }));\np.on('exit', (code) => {\n    context.set('proc', null);\n    node.send({ payload: code === 0 ? 'Saved ' + file : 'ffmpeg failed (' + code + '): ' + err.trim().slice(0, 150) });\n});\ncontext.set('proc', p);\ncontext.set('file', file);\nreturn { payload: 'Recording → ' + file };"
+  },
+  {
+    "id": "dm_rec_status",
+    "type": "ui_text",
+    "z": "dm_tab",
+    "group": "dm_g_rec",
+    "order": 3,
+    "width": 8,
+    "height": 1,
+    "name": "record status",
+    "label": "",
+    "format": "{{msg.payload}}",
+    "layout": "row-left",
+    "x": 1080,
+    "y": 2100,
+    "wires": []
+  },
+  {
+    "id": "dm_ip_store",
+    "type": "change",
+    "z": "dm_tab",
+    "name": "remember head IP",
+    "rules": [
+      {
+        "t": "set",
+        "p": "head_ip",
+        "pt": "flow",
+        "to": "payload",
+        "tot": "msg"
+      }
+    ],
+    "x": 400,
+    "y": 2160,
+    "wires": [
+      []
+    ]
+  },
+  {
     "id": "dm_in_alert",
     "type": "mqtt in",
     "z": "dm_tab",
@@ -823,7 +939,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 1920,
+    "y": 2220,
     "wires": [
       [
         "dm_toast"
@@ -843,7 +959,7 @@
     "topic": "DeskMate",
     "name": "reminder",
     "x": 640,
-    "y": 1980,
+    "y": 2280,
     "wires": []
   },
   {
@@ -860,7 +976,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 2040,
+    "y": 2340,
     "wires": [
       [
         "dm_cs_out"
@@ -877,7 +993,7 @@
     "retain": "",
     "broker": "dm_cs",
     "x": 640,
-    "y": 2100,
+    "y": 2400,
     "wires": []
   }
 ]
