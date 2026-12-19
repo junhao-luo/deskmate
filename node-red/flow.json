@@ -1,0 +1,159 @@
+[
+  {
+    "id": "dm_tab",
+    "type": "tab",
+    "label": "DeskMate status",
+    "info": "Live status of every DeskMate module over MQTT"
+  },
+  {
+    "id": "dm_broker",
+    "type": "mqtt-broker",
+    "name": "DeskMate broker (local Mosquitto)",
+    "broker": "127.0.0.1",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": 4,
+    "keepalive": 60,
+    "cleansession": true
+  },
+  {
+    "id": "dm_ui_tab",
+    "type": "ui_tab",
+    "name": "DeskMate",
+    "icon": "dashboard",
+    "order": 1,
+    "disabled": false,
+    "hidden": false
+  },
+  {
+    "id": "dm_ui_group",
+    "type": "ui_group",
+    "name": "Module status",
+    "tab": "dm_ui_tab",
+    "order": 1,
+    "disp": true,
+    "width": 12,
+    "collapse": false
+  },
+  {
+    "id": "dm_in_status",
+    "type": "mqtt in",
+    "z": "dm_tab",
+    "name": "+/status",
+    "topic": "course/115-1/D1478289/deskmate/+/status",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "dm_broker",
+    "nl": false,
+    "rap": true,
+    "inputs": 0,
+    "x": 150,
+    "y": 80,
+    "wires": [
+      [
+        "dm_fn"
+      ]
+    ]
+  },
+  {
+    "id": "dm_in_sensors",
+    "type": "mqtt in",
+    "z": "dm_tab",
+    "name": "body/sensors",
+    "topic": "course/115-1/D1478289/deskmate/body/sensors",
+    "qos": "0",
+    "datatype": "json",
+    "broker": "dm_broker",
+    "nl": false,
+    "rap": true,
+    "inputs": 0,
+    "x": 150,
+    "y": 140,
+    "wires": [
+      [
+        "dm_fn"
+      ]
+    ]
+  },
+  {
+    "id": "dm_in_sound",
+    "type": "mqtt in",
+    "z": "dm_tab",
+    "name": "head/sound",
+    "topic": "course/115-1/D1478289/deskmate/head/sound",
+    "qos": "0",
+    "datatype": "json",
+    "broker": "dm_broker",
+    "nl": false,
+    "rap": true,
+    "inputs": 0,
+    "x": 150,
+    "y": 200,
+    "wires": [
+      [
+        "dm_fn"
+      ]
+    ]
+  },
+  {
+    "id": "dm_tick",
+    "type": "inject",
+    "z": "dm_tab",
+    "name": "every 2 s",
+    "repeat": "2",
+    "once": true,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "x": 150,
+    "y": 260,
+    "wires": [
+      [
+        "dm_fn"
+      ]
+    ]
+  },
+  {
+    "id": "dm_fn",
+    "type": "function",
+    "z": "dm_tab",
+    "name": "module status",
+    "func": "\nconst now = Date.now();\nconst s = flow.get('dm') || {};\nif (msg.topic && msg.topic.startsWith('course/115-1/D1478289/deskmate/')) {\n    const key = msg.topic.slice(31);   // e.g. body/sensors\n    s[key] = { v: msg.payload, t: now };\n    flow.set('dm', s);\n}\nconst fresh = (k, ms) => s[k] && now - s[k].t < ms;\nconst online = (dev) => s[dev + '/status'] && s[dev + '/status'].v === 'online';\nconst body = fresh('body/sensors', 15000) ? s['body/sensors'].v : null;\nconst head = fresh('head/sound', 5000) ? s['head/sound'].v : null;\n\nfunction sensor(name, dev, data, field, fmt) {\n    if (!online(dev)) return { name, state: 'offline', text: dev + ' board offline' };\n    if (!data) return { name, state: 'stale', text: 'no data yet' };\n    const v = data[field];\n    if (v === null || v === undefined) return { name, state: 'fail', text: 'read failed' };\n    return { name, state: 'ok', text: fmt(v) };\n}\nfunction board(name, dev, extra) {\n    const st = s[dev + '/status'];\n    if (!st) return { name, state: 'stale', text: 'never seen' };\n    return { name, state: st.v === 'online' ? 'ok' : 'offline', text: st.v + extra };\n}\n\nmsg.payload = [\n    board('Body ESP32 (WROOM-32)', 'body', ''),\n    sensor('CO₂ / temp / humidity (SCD41)', 'body', body, 'co2',\n           v => v + ' ppm · ' + body.temp + ' °C · ' + body.hum + ' %'),\n    sensor('Distance (HC-SR04)', 'body', body, 'dist_cm', v => v + ' cm'),\n    sensor('Light (photoresistor)', 'body', body, 'light', v => String(v)),\n    sensor('Table edge (TCRT5000)', 'body', body, 'edge', v => v ? 'EDGE: no table below!' : 'table below'),\n    sensor('Mic on body (INMP441)', 'body', body, 'mic', v => String(v)),\n    board('Head ESP32-S3 CAM', 'head', ''),\n    sensor('Mic on head (INMP441)', 'head', head, 'mic', v => String(v)),\n];\nreturn msg;\n",
+    "outputs": 1,
+    "x": 400,
+    "y": 170,
+    "wires": [
+      [
+        "dm_table"
+      ]
+    ]
+  },
+  {
+    "id": "dm_table",
+    "type": "ui_template",
+    "z": "dm_tab",
+    "group": "dm_ui_group",
+    "name": "status table",
+    "order": 1,
+    "width": 12,
+    "height": 8,
+    "format": "\n<style>\n .dm td { padding: 6px 10px; border-bottom: 1px solid #ddd; }\n .dm .dot { display:inline-block; width:14px; height:14px; border-radius:50%; }\n .dm .ok { background:#2e9e44; } .dm .fail { background:#d64545; }\n .dm .offline { background:#555; } .dm .stale { background:#e0a100; }\n</style>\n<table class=\"dm\" style=\"width:100%; border-collapse:collapse\">\n <tr ng-repeat=\"m in msg.payload\">\n  <td><span class=\"dot {{m.state}}\"></span></td>\n  <td><b>{{m.name}}</b></td>\n  <td>{{m.text}}</td>\n </tr>\n</table>\n<p style=\"font-size:12px;color:#777\">green = OK · red = read failed · grey = board offline · amber = no data</p>\n",
+    "storeOutMessages": true,
+    "fwdInMessages": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "x": 620,
+    "y": 170,
+    "wires": [
+      []
+    ]
+  }
+]
