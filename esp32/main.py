@@ -69,6 +69,15 @@ def read_mic_level():
     return (max(mic_buf) - min(mic_buf)) >> 16  # samples are 24-bit values in the top of 32 bits
 
 
+def read_light():
+    """Photoresistor level 0-4095 (higher = brighter), averaged over ~20 ms to smooth LED-lamp flicker."""
+    total = 0
+    for _ in range(64):
+        total += light_adc.read()
+        time.sleep_us(300)
+    return total // 64
+
+
 def safe(read_fn):
     """Run one sensor read; a broken sensor gives None instead of crashing the loop."""
     try:
@@ -198,8 +207,8 @@ while True:
             if r:
                 co2, temp, hum = r
                 last_scd = time.ticks_ms()
-            elif time.ticks_diff(time.ticks_ms(), last_scd) > 20000:
-                print("SCD41 silent for 20 s, restarting it")
+            elif time.ticks_diff(time.ticks_ms(), last_scd) > 8000:
+                print("SCD41 silent for 8 s (power dip reset?), restarting it")
                 scd.start()
                 co2 = temp = hum = None  # don't keep sending a stale value
                 last_scd = time.ticks_ms()
@@ -213,7 +222,7 @@ while True:
             "temp": temp,
             "hum": hum,
             "dist_cm": safe(read_distance_cm),
-            "light": safe(light_adc.read),
+            "light": safe(read_light),
             "mic": safe(read_mic_level),
             "edge": edge_ir.value() == 1,
         }
