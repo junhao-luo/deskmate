@@ -1,4 +1,4 @@
-# Next steps (running status, so work can resume if a session is cut off)
+﻿# Next steps (running status, so work can resume if a session is cut off)
 
 Due Wed 2026-12-23 17:00 Taipei. Plan doc: https://claude.ai/artifact/EAbQ7a3KCENB7TA6nx8Urb
 
@@ -10,9 +10,10 @@ Each alert: head buzzer -> short cute OLED message (3 s) -> reaction face (src/r
 ## Status
 - [x] Body sensors, head camera/mic/buzzer, MQTT, Node-RED pages, PC Python (main, rules, storage, mqtt_client)
 - [x] Alert reactions on OLED + buzzer
-- [ ] src/vision.py: MediaPipe Pose + object detector on http://<head_ip>/stream (~2 fps)
+- [ ] src/vision.py (NOT written yet; mediapipe+opencv added with uv; models in %USERPROFILE%\deskmate_models: pose_landmarker_lite.task, efficientdet_lite0.tflite; API: mediapipe.tasks.python.vision, no mp.solutions; head IP from retained head/ip like voice_faces.py; publish via mqtt_client.react): MediaPipe Pose + object detector on http://<head_ip>/stream (~2 fps)
       drink (wrist near mouth + cup/bottle), posture (ear-shoulder lean), stand-up (seated 50 min), camera "too close"
-- [ ] lamp reminder: dark LDR + Windows screen brightness (WmiMonitorBrightness)
+- [x] rules.py: "lamp" alert (dark + screen_bright), reactions for water/posture/stand_up, thresholds water_min/stand_min/posture_s; mqtt_client.react() sends alert + buzzer + OLED
+- [ ] screen brightness reading: Windows WmiMonitorBrightness, add as reading["screen"] in main.py (cache 60 s)
 - [ ] Motors + pan-tilt on the perfboard (Mon 12/21), dashboard drive/pan-tilt buttons
 - [ ] Tests T1-T10 + new ones, diagrams, slides, video (Tue 12/22)
 
@@ -35,3 +36,4 @@ The 30-pin CH340 board has a broken GPIO27, which the FL motor needs.
 | head S3 GPIO 41 / 42 | pan / tilt servo signal | servos move the head camera, power from Mini 560 5 V |
 | 3V3 | driver VCC + STBY, sensors | |
 | VIN 5 V | SCD41 | |
+

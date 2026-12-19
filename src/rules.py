@@ -11,6 +11,10 @@ DEFAULT_THRESHOLDS = {
     "light_min": 100,    # 0-4095 photoresistor level: below this the desk is too dark
     "work_min": 25,      # Pomodoro work minutes
     "break_min": 5,      # Pomodoro break minutes
+    "water_min": 45,     # minutes without a seen drink before the water reminder
+    "stand_min": 50,     # minutes seated before the stand-up reminder
+    "posture_s": 30,     # seconds of bad posture before the posture reminder
+    "screen_bright": 50, # % laptop brightness above which a dark room needs a lamp
 }
 
 
@@ -34,7 +38,12 @@ def check_reading(reading, thresholds):
         alerts.append({"type": "too_close", "value": dist, "msg": f"{dist:.1f} cm from the screen: sit back"})
     light = reading.get("light")
     if light is not None and light < thresholds["light_min"]:
-        alerts.append({"type": "too_dark", "value": light, "msg": f"Light {light:.0f}: turn on a lamp"})
+        screen = reading.get("screen")  # laptop brightness in %, None when unknown
+        if screen is not None and screen >= thresholds.get("screen_bright", 50):
+            alerts.append({"type": "lamp", "value": light,
+                           "msg": f"Dark room, screen {screen:.0f}% bright: turn on a lamp"})
+        else:
+            alerts.append({"type": "too_dark", "value": light, "msg": f"Light {light:.0f}: turn on a lamp"})
     if reading.get("edge") is True:
         alerts.append({"type": "table_edge", "value": reading.get("ir"), "msg": "DeskMate is at the table edge!"})
     return alerts
@@ -47,6 +56,10 @@ REACTIONS = {
     "co2_warn": ("Air is\ngetting\nstale~", "nervous", "chirp"),
     "too_close": ("Too\nclose!\nBack up~", "scared", "chirp"),
     "too_dark": ("So dark\nLamp\nplease!", "sleepy", "chirp"),
+    "lamp": ("Lamp\nplease!\nEyes hurt", "sleepy", "chirp"),
+    "water": ("Drink\nsome\nwater~", "happy", "chirp"),
+    "posture": ("Sit up\nstraight!", "worried", "chirp"),
+    "stand_up": ("Stretch\ntime!", "curious", "chirp"),
     "table_edge": ("Help!\nEdge!!", "panic", "alert"),
     "pomodoro_break": ("Break\ntime!", "relaxed", "chirp"),
     "pomodoro_work": ("Back to\nwork!", "curious", "chirp"),

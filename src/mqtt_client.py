@@ -79,6 +79,16 @@ def send_command(client, node, cmd):
     client.publish(ROOT + node + "/cmd", json.dumps(cmd), qos=1)
 
 
+def react(client, alert):
+    """Publish an alert and make the robot react: head buzzer, then the body's OLED message and face."""
+    import rules  # local import keeps this module usable without rules in tests
+    publish_alert(client, alert)
+    body_cmd, head_cmd = rules.reaction_for(alert)
+    if body_cmd:
+        send_command(client, "head", head_cmd)
+        send_command(client, "body", body_cmd)
+
+
 if __name__ == "__main__":
     # Watch everything for 20 s: a quick check that the boards and the broker are alive.
     c = make_client(lambda node, kind, data: print(f"{node:5} {kind:8} {data}"))

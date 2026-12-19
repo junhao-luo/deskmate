@@ -45,11 +45,7 @@ def handle_alerts(alerts):
         c = state["client"]
         if c is None:
             continue
-        mqtt_client.publish_alert(c, a)
-        body_cmd, head_cmd = rules.reaction_for(a)
-        if body_cmd:
-            mqtt_client.send_command(c, "head", head_cmd)
-            mqtt_client.send_command(c, "body", body_cmd)
+        mqtt_client.react(c, a)
 
 
 def on_data(node, kind, data):

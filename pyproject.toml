@@ -5,6 +5,8 @@ description = "DeskMate: an ESP32 desk companion that watches CO2, light, distan
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "mediapipe>=1.5.0",
+    "opencv-python>=5.1.0.95",
     "paho-mqtt>=2.2.0",
     "vosk>=0.3.45",
 ]
