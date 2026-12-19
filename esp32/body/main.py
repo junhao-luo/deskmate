@@ -36,7 +36,17 @@ trig = Pin(23, Pin.OUT, value=0)
 echo = Pin(34, Pin.IN)
 light_adc = ADC(Pin(35), atten=ADC.ATTN_11DB)  # ADC1 pins keep working while Wi-Fi is on
 ir_adc = ADC(Pin(39), atten=ADC.ATTN_11DB)  # TCRT5000 AO: higher = less light reflected
-EDGE_IR_THRESHOLD = 2000  # shortcut: placeholder, set from the table / edge calibration readings
+# Edge threshold: the dashboard's calibrate buttons store the IR level over the table and over the edge in ir_cal.json
+try:
+    ir_cal = json.load(open("ir_cal.json"))
+except (OSError, ValueError):
+    ir_cal = {"table": 1000, "edge": 3000}  # shortcut: guess until calibrated (TCRT5000 AO rises with less reflection)
+
+
+def is_edge(ir):
+    """True when the IR level is closer to the 'edge' calibration than to the 'table' one."""
+    mid = (ir_cal["table"] + ir_cal["edge"]) / 2
+    return ir > mid if ir_cal["edge"] > ir_cal["table"] else ir < mid
 
 found = i2c.scan()
 print("I2C devices:", [hex(a) for a in found])
@@ -116,7 +126,7 @@ def draw_face(name, line=""):
 
 
 def on_cmd(topic, msg):
-    """Handle a JSON command such as {"face":"sleepy"}. Buzzer commands go to the head board."""
+    """Handle {"face":"sleepy"} or {"ir_cal":"table"|"edge"}. Buzzer commands go to the head board."""
     print("cmd:", msg)
     try:
         cmd = json.loads(msg)
@@ -125,6 +135,13 @@ def on_cmd(topic, msg):
         return
     if "face" in cmd:
         draw_face(cmd["face"])
+    if cmd.get("ir_cal") in ("table", "edge"):  # store the current IR level as the table or edge reference
+        level = safe(read_ir)
+        if level is not None:
+            ir_cal[cmd["ir_cal"]] = level
+            with open("ir_cal.json", "w") as f:
+                json.dump(ir_cal, f)
+            print("IR calibration:", ir_cal)
 
 
 # ---------------- network ----------------
@@ -202,7 +219,8 @@ while True:
             "dist_cm": safe(read_distance_cm),
             "light": safe(read_light),
             "ir": ir,
-            "edge": None if ir is None else ir > EDGE_IR_THRESHOLD,
+            "edge": None if ir is None else is_edge(ir),
+            "ir_cal": ir_cal,
         }
         msg = json.dumps(reading)
         print(msg)

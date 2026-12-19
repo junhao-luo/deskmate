@@ -40,7 +40,7 @@ msg.payload = [
            v => v + ' ppm · ' + body.temp + ' °C · ' + body.hum + ' %'),
     sensor('Distance (HC-SR04)', 'body', body, 'dist_cm', v => v + ' cm'),
     sensor('Light (photoresistor)', 'body', body, 'light', v => String(v)),
-    sensor('Table edge (TCRT5000)', 'body', body, 'edge', v => (v ? 'EDGE: no table below!' : 'table below') + ' (IR ' + body.ir + ')'),
+    sensor('Table edge (TCRT5000)', 'body', body, 'edge', v => (v ? 'EDGE: no table below!' : 'table below') + ' (IR ' + body.ir + (body.ir_cal ? ', table ' + body.ir_cal.table + ' / edge ' + body.ir_cal.edge : '') + ')'),
     board('Head ESP32-S3 CAM', 'head', ''),
     sensor('Mic on head (INMP441)', 'head', head, 'mic', v => String(v)),
 ];
@@ -84,8 +84,8 @@ const chart = (id, group, order, label, ymin, ymax) => ({
   xformat: 'HH:mm', interpolate: 'linear', ymin, ymax, removeOlder: '30', removeOlderUnit: '60',
   removeOlderPoints: '', useOldStyle: false, outputs: 1, ...at(620), wires: [[]],
 });
-const button = (id, group, order, label, topic, payload) => ({
-  id, type: 'ui_button', z: TAB, group, order, width: 2, height: 1, label, tooltip: '', color: '', bgcolor: '',
+const button = (id, group, order, label, topic, payload, width = 2) => ({
+  id, type: 'ui_button', z: TAB, group, order, width, height: 1, label, tooltip: '', color: '', bgcolor: '',
   payload, payloadType: 'json', topic, topicType: 'str', ...at(150), wires: [['dm_pub']],
 });
 
@@ -147,6 +147,9 @@ const flow = [
   button('dm_b_sad', 'dm_g_ctrl', 4, '😢 Sad', ROOT + 'body/cmd', '{"face":"sad"}'),
   button('dm_b_alert', 'dm_g_ctrl', 5, '🔔 Alert', ROOT + 'head/cmd', '{"buzzer":"alert"}'),
   button('dm_b_chirp', 'dm_g_ctrl', 6, '🐦 Chirp', ROOT + 'head/cmd', '{"buzzer":"chirp"}'),
+  // IR edge calibration: hold the body over the table, press the first; over the edge, press the second
+  button('dm_b_irt', 'dm_g_ctrl', 8, 'IR: over table', ROOT + 'body/cmd', '{"ir_cal":"table"}', 4),
+  button('dm_b_ire', 'dm_g_ctrl', 9, 'IR: over edge', ROOT + 'body/cmd', '{"ir_cal":"edge"}', 4),
   { id: 'dm_mute', type: 'ui_switch', z: TAB, group: 'dm_g_ctrl', order: 7, width: 4, height: 1, label: 'Mute buzzer',
     passthru: false, topic: ROOT + 'head/cmd', topicType: 'str', onvalue: '{"mute":true}', onvalueType: 'json',
     offvalue: '{"mute":false}', offvalueType: 'json', ...at(150), wires: [['dm_pub']] },
