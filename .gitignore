@@ -1,0 +1,25 @@
+# Secrets: real Wi-Fi and broker settings stay on the board and this PC only
+wifi_config.py
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Runtime data and logs
+data/
+*.csv
+*.log
+
+# Video goes in the submission zip, not in git
+video/*.mp4
+
+# Node-RED runtime files (only the exported flow.json is committed)
+node-red/.config*.json
+node-red/flows_cred.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/

@@ -1,0 +1,7 @@
+[project]
+name = "deskmate"
+version = "0.1.0"
+description = "DeskMate: an ESP32 desk companion that watches CO2, light, distance and noise over MQTT"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
