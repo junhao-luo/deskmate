@@ -42,9 +42,45 @@
   {
     "id": "dm_ui_tab",
     "type": "ui_tab",
-    "name": "DeskMate",
+    "name": "Overview",
     "icon": "dashboard",
     "order": 1,
+    "disabled": false,
+    "hidden": false
+  },
+  {
+    "id": "dm_ui_air",
+    "type": "ui_tab",
+    "name": "Air",
+    "icon": "cloud",
+    "order": 2,
+    "disabled": false,
+    "hidden": false
+  },
+  {
+    "id": "dm_ui_desk",
+    "type": "ui_tab",
+    "name": "Desk",
+    "icon": "desktop_windows",
+    "order": 3,
+    "disabled": false,
+    "hidden": false
+  },
+  {
+    "id": "dm_ui_head",
+    "type": "ui_tab",
+    "name": "Head",
+    "icon": "videocam",
+    "order": 4,
+    "disabled": false,
+    "hidden": false
+  },
+  {
+    "id": "dm_ui_ctrl",
+    "type": "ui_tab",
+    "name": "Controls",
+    "icon": "tune",
+    "order": 5,
     "disabled": false,
     "hidden": false
   },
@@ -59,11 +95,21 @@
     "collapse": false
   },
   {
-    "id": "dm_g_air",
+    "id": "dm_g_voice",
     "type": "ui_group",
-    "name": "Air",
+    "name": "Voice faces",
     "tab": "dm_ui_tab",
     "order": 2,
+    "disp": true,
+    "width": 6,
+    "collapse": false
+  },
+  {
+    "id": "dm_g_air",
+    "type": "ui_group",
+    "name": "CO₂ · temperature · humidity (SCD41)",
+    "tab": "dm_ui_air",
+    "order": 1,
     "disp": true,
     "width": 12,
     "collapse": false
@@ -71,31 +117,61 @@
   {
     "id": "dm_g_desk",
     "type": "ui_group",
-    "name": "Desk",
-    "tab": "dm_ui_tab",
-    "order": 3,
+    "name": "Distance · light · sound",
+    "tab": "dm_ui_desk",
+    "order": 1,
     "disp": true,
     "width": 12,
-    "collapse": false
-  },
-  {
-    "id": "dm_g_ctrl",
-    "type": "ui_group",
-    "name": "Controls",
-    "tab": "dm_ui_tab",
-    "order": 4,
-    "disp": true,
-    "width": 8,
     "collapse": false
   },
   {
     "id": "dm_g_cam",
     "type": "ui_group",
     "name": "Head camera",
-    "tab": "dm_ui_tab",
-    "order": 5,
+    "tab": "dm_ui_head",
+    "order": 1,
     "disp": true,
     "width": 8,
+    "collapse": false
+  },
+  {
+    "id": "dm_g_rec",
+    "type": "ui_group",
+    "name": "Record to MP4",
+    "tab": "dm_ui_head",
+    "order": 2,
+    "disp": true,
+    "width": 6,
+    "collapse": false
+  },
+  {
+    "id": "dm_g_ctrl",
+    "type": "ui_group",
+    "name": "Faces on the body screen",
+    "tab": "dm_ui_ctrl",
+    "order": 1,
+    "disp": true,
+    "width": 6,
+    "collapse": false
+  },
+  {
+    "id": "dm_g_buzz",
+    "type": "ui_group",
+    "name": "Buzzer",
+    "tab": "dm_ui_ctrl",
+    "order": 2,
+    "disp": true,
+    "width": 6,
+    "collapse": false
+  },
+  {
+    "id": "dm_g_ir",
+    "type": "ui_group",
+    "name": "Table-edge sensor calibration",
+    "tab": "dm_ui_ctrl",
+    "order": 3,
+    "disp": true,
+    "width": 6,
     "collapse": false
   },
   {
@@ -328,7 +404,7 @@
     "z": "dm_tab",
     "group": "dm_g_air",
     "order": 3,
-    "width": 8,
+    "width": 6,
     "height": 3,
     "label": "Temperature (°C)",
     "chartType": "line",
@@ -376,7 +452,7 @@
     "z": "dm_tab",
     "group": "dm_g_air",
     "order": 4,
-    "width": 8,
+    "width": 6,
     "height": 3,
     "label": "Humidity (%)",
     "chartType": "line",
@@ -427,15 +503,15 @@
     "width": 4,
     "height": 3,
     "gtype": "gage",
-    "title": "Distance to you",
+    "title": "Distance to screen",
     "label": "cm",
     "format": "{{value}}",
     "min": 0,
     "max": 200,
     "colors": [
-      "#2e9e44",
-      "#e0a100",
-      "#d64545"
+      "#d64545",
+      "#d64545",
+      "#2e9e44"
     ],
     "seg1": 40,
     "seg2": 41,
@@ -473,7 +549,7 @@
     "order": 2,
     "width": 8,
     "height": 3,
-    "label": "Light (0-4095)",
+    "label": "Light (0–4095, higher = brighter)",
     "chartType": "line",
     "legend": "false",
     "xformat": "HH:mm",
@@ -519,9 +595,9 @@
     "z": "dm_tab",
     "group": "dm_g_desk",
     "order": 3,
-    "width": 8,
+    "width": 12,
     "height": 3,
-    "label": "Sound level",
+    "label": "Sound level (head mic)",
     "chartType": "line",
     "legend": "false",
     "xformat": "HH:mm",
@@ -588,18 +664,18 @@
     ]
   },
   {
-    "id": "dm_b_worried",
+    "id": "dm_b_sad",
     "type": "ui_button",
     "z": "dm_tab",
     "group": "dm_g_ctrl",
     "order": 3,
     "width": 2,
     "height": 1,
-    "label": "😟 Worried",
+    "label": "😢 Sad",
     "tooltip": "",
     "color": "",
     "bgcolor": "",
-    "payload": "{\"face\":\"worried\"}",
+    "payload": "{\"face\":\"sad\"}",
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
@@ -612,18 +688,18 @@
     ]
   },
   {
-    "id": "dm_b_sad",
+    "id": "dm_b_worried",
     "type": "ui_button",
     "z": "dm_tab",
     "group": "dm_g_ctrl",
     "order": 4,
     "width": 2,
     "height": 1,
-    "label": "😢 Sad",
+    "label": "😟 Worried",
     "tooltip": "",
     "color": "",
     "bgcolor": "",
-    "payload": "{\"face\":\"sad\"}",
+    "payload": "{\"face\":\"worried\"}",
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
@@ -636,20 +712,20 @@
     ]
   },
   {
-    "id": "dm_b_alert",
+    "id": "dm_b_angry",
     "type": "ui_button",
     "z": "dm_tab",
     "group": "dm_g_ctrl",
     "order": 5,
     "width": 2,
     "height": 1,
-    "label": "🔔 Alert",
+    "label": "😠 Angry",
     "tooltip": "",
     "color": "",
     "bgcolor": "",
-    "payload": "{\"buzzer\":\"alert\"}",
+    "payload": "{\"face\":\"angry\"}",
     "payloadType": "json",
-    "topic": "D1478289/aita/esp32/deskmate/head/cmd",
+    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
     "x": 150,
     "y": 1440,
@@ -660,20 +736,20 @@
     ]
   },
   {
-    "id": "dm_b_chirp",
+    "id": "dm_b_curious",
     "type": "ui_button",
     "z": "dm_tab",
     "group": "dm_g_ctrl",
     "order": 6,
     "width": 2,
     "height": 1,
-    "label": "🐦 Chirp",
+    "label": "🤔 Curious",
     "tooltip": "",
     "color": "",
     "bgcolor": "",
-    "payload": "{\"buzzer\":\"chirp\"}",
+    "payload": "{\"face\":\"curious\"}",
     "payloadType": "json",
-    "topic": "D1478289/aita/esp32/deskmate/head/cmd",
+    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
     "x": 150,
     "y": 1500,
@@ -684,18 +760,18 @@
     ]
   },
   {
-    "id": "dm_b_irt",
+    "id": "dm_b_silly",
     "type": "ui_button",
     "z": "dm_tab",
     "group": "dm_g_ctrl",
-    "order": 8,
-    "width": 4,
+    "order": 7,
+    "width": 2,
     "height": 1,
-    "label": "IR: over table",
+    "label": "😜 Silly",
     "tooltip": "",
     "color": "",
     "bgcolor": "",
-    "payload": "{\"ir_cal\":\"table\"}",
+    "payload": "{\"face\":\"silly\"}",
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
@@ -708,18 +784,18 @@
     ]
   },
   {
-    "id": "dm_b_ire",
+    "id": "dm_b_disgusted",
     "type": "ui_button",
     "z": "dm_tab",
     "group": "dm_g_ctrl",
-    "order": 9,
-    "width": 4,
+    "order": 8,
+    "width": 2,
     "height": 1,
-    "label": "IR: over edge",
+    "label": "🤢 Disgusted",
     "tooltip": "",
     "color": "",
     "bgcolor": "",
-    "payload": "{\"ir_cal\":\"edge\"}",
+    "payload": "{\"face\":\"disgusted\"}",
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
@@ -732,12 +808,220 @@
     ]
   },
   {
+    "id": "dm_b_scared",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_ctrl",
+    "order": 9,
+    "width": 2,
+    "height": 1,
+    "label": "😨 Scared",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "{\"face\":\"scared\"}",
+    "payloadType": "json",
+    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
+    "topicType": "str",
+    "x": 150,
+    "y": 1680,
+    "wires": [
+      [
+        "dm_pub"
+      ]
+    ]
+  },
+  {
+    "id": "dm_b_nervous",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_ctrl",
+    "order": 10,
+    "width": 2,
+    "height": 1,
+    "label": "😬 Nervous",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "{\"face\":\"nervous\"}",
+    "payloadType": "json",
+    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
+    "topicType": "str",
+    "x": 150,
+    "y": 1740,
+    "wires": [
+      [
+        "dm_pub"
+      ]
+    ]
+  },
+  {
+    "id": "dm_b_relaxed",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_ctrl",
+    "order": 11,
+    "width": 2,
+    "height": 1,
+    "label": "😌 Relaxed",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "{\"face\":\"relaxed\"}",
+    "payloadType": "json",
+    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
+    "topicType": "str",
+    "x": 150,
+    "y": 1800,
+    "wires": [
+      [
+        "dm_pub"
+      ]
+    ]
+  },
+  {
+    "id": "dm_b_shy",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_ctrl",
+    "order": 12,
+    "width": 2,
+    "height": 1,
+    "label": "😳 Shy",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "{\"face\":\"shy\"}",
+    "payloadType": "json",
+    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
+    "topicType": "str",
+    "x": 150,
+    "y": 1860,
+    "wires": [
+      [
+        "dm_pub"
+      ]
+    ]
+  },
+  {
+    "id": "dm_b_alert",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_buzz",
+    "order": 1,
+    "width": 3,
+    "height": 1,
+    "label": "🔔 Alert",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "{\"buzzer\":\"alert\"}",
+    "payloadType": "json",
+    "topic": "D1478289/aita/esp32/deskmate/head/cmd",
+    "topicType": "str",
+    "x": 150,
+    "y": 1920,
+    "wires": [
+      [
+        "dm_pub"
+      ]
+    ]
+  },
+  {
+    "id": "dm_b_chirp",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_buzz",
+    "order": 2,
+    "width": 3,
+    "height": 1,
+    "label": "🐦 Chirp",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "{\"buzzer\":\"chirp\"}",
+    "payloadType": "json",
+    "topic": "D1478289/aita/esp32/deskmate/head/cmd",
+    "topicType": "str",
+    "x": 150,
+    "y": 1980,
+    "wires": [
+      [
+        "dm_pub"
+      ]
+    ]
+  },
+  {
+    "id": "dm_ir_help",
+    "type": "ui_text",
+    "z": "dm_tab",
+    "group": "dm_g_ir",
+    "order": 1,
+    "width": 6,
+    "height": 1,
+    "name": "IR help",
+    "label": "",
+    "format": "Hold the body over the table, press 1; then over the edge, press 2.",
+    "layout": "row-left",
+    "x": 150,
+    "y": 2040,
+    "wires": []
+  },
+  {
+    "id": "dm_b_irt",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_ir",
+    "order": 2,
+    "width": 3,
+    "height": 1,
+    "label": "1 · Over table",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "{\"ir_cal\":\"table\"}",
+    "payloadType": "json",
+    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
+    "topicType": "str",
+    "x": 150,
+    "y": 2100,
+    "wires": [
+      [
+        "dm_pub"
+      ]
+    ]
+  },
+  {
+    "id": "dm_b_ire",
+    "type": "ui_button",
+    "z": "dm_tab",
+    "group": "dm_g_ir",
+    "order": 3,
+    "width": 3,
+    "height": 1,
+    "label": "2 · Over edge",
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "payload": "{\"ir_cal\":\"edge\"}",
+    "payloadType": "json",
+    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
+    "topicType": "str",
+    "x": 150,
+    "y": 2160,
+    "wires": [
+      [
+        "dm_pub"
+      ]
+    ]
+  },
+  {
     "id": "dm_mute",
     "type": "ui_switch",
     "z": "dm_tab",
-    "group": "dm_g_ctrl",
-    "order": 7,
-    "width": 4,
+    "group": "dm_g_buzz",
+    "order": 3,
+    "width": 6,
     "height": 1,
     "label": "Mute buzzer",
     "passthru": false,
@@ -748,7 +1032,7 @@
     "offvalue": "{\"mute\":false}",
     "offvalueType": "json",
     "x": 150,
-    "y": 1680,
+    "y": 2220,
     "wires": [
       [
         "dm_pub"
@@ -765,7 +1049,7 @@
     "retain": "false",
     "broker": "dm_broker",
     "x": 640,
-    "y": 1740,
+    "y": 2280,
     "wires": []
   },
   {
@@ -782,7 +1066,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 1800,
+    "y": 2340,
     "wires": [
       [
         "dm_cam",
@@ -805,20 +1089,10 @@
     "resendOnRefresh": true,
     "templateScope": "local",
     "x": 640,
-    "y": 1860,
+    "y": 2400,
     "wires": [
       []
     ]
-  },
-  {
-    "id": "dm_g_rec",
-    "type": "ui_group",
-    "name": "Record",
-    "tab": "dm_ui_tab",
-    "order": 6,
-    "disp": true,
-    "width": 8,
-    "collapse": false
   },
   {
     "id": "dm_b_rec",
@@ -826,7 +1100,7 @@
     "z": "dm_tab",
     "group": "dm_g_rec",
     "order": 1,
-    "width": 4,
+    "width": 3,
     "height": 1,
     "label": "⏺ Record",
     "tooltip": "",
@@ -837,7 +1111,7 @@
     "topic": "record",
     "topicType": "str",
     "x": 150,
-    "y": 1920,
+    "y": 2460,
     "wires": [
       [
         "dm_rec_fn"
@@ -850,7 +1124,7 @@
     "z": "dm_tab",
     "group": "dm_g_rec",
     "order": 2,
-    "width": 4,
+    "width": 3,
     "height": 1,
     "label": "⏹ Stop",
     "tooltip": "",
@@ -861,7 +1135,7 @@
     "topic": "record",
     "topicType": "str",
     "x": 150,
-    "y": 1980,
+    "y": 2520,
     "wires": [
       [
         "dm_rec_fn"
@@ -875,7 +1149,7 @@
     "name": "record with ffmpeg",
     "outputs": 1,
     "x": 400,
-    "y": 2040,
+    "y": 2580,
     "wires": [
       [
         "dm_rec_status"
@@ -904,14 +1178,14 @@
     "z": "dm_tab",
     "group": "dm_g_rec",
     "order": 3,
-    "width": 8,
+    "width": 6,
     "height": 1,
     "name": "record status",
     "label": "",
     "format": "{{msg.payload}}",
     "layout": "row-left",
     "x": 1080,
-    "y": 2100,
+    "y": 2640,
     "wires": []
   },
   {
@@ -929,20 +1203,10 @@
       }
     ],
     "x": 400,
-    "y": 2160,
+    "y": 2700,
     "wires": [
       []
     ]
-  },
-  {
-    "id": "dm_g_voice",
-    "type": "ui_group",
-    "name": "Voice faces",
-    "tab": "dm_ui_tab",
-    "order": 7,
-    "disp": true,
-    "width": 8,
-    "collapse": false
   },
   {
     "id": "dm_in_voice",
@@ -958,7 +1222,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 2220,
+    "y": 2760,
     "wires": [
       [
         "dm_voice_text"
@@ -971,14 +1235,14 @@
     "z": "dm_tab",
     "group": "dm_g_voice",
     "order": 1,
-    "width": 8,
+    "width": 6,
     "height": 1,
     "name": "last heard",
     "label": "Last heard",
     "format": "{{msg.payload.word}} → {{msg.payload.face}}",
     "layout": "row-spread",
     "x": 640,
-    "y": 2280,
+    "y": 2820,
     "wires": []
   },
   {
@@ -995,7 +1259,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 2340,
+    "y": 2880,
     "wires": [
       [
         "dm_alert_msg"
@@ -1017,7 +1281,7 @@
       }
     ],
     "x": 380,
-    "y": 2400,
+    "y": 2940,
     "wires": [
       [
         "dm_toast"
@@ -1037,7 +1301,7 @@
     "topic": "DeskMate",
     "name": "reminder",
     "x": 640,
-    "y": 2460,
+    "y": 3000,
     "wires": []
   },
   {
@@ -1054,7 +1318,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 2520,
+    "y": 3060,
     "wires": [
       [
         "dm_cs_out"
@@ -1071,7 +1335,7 @@
     "retain": "",
     "broker": "dm_cs",
     "x": 640,
-    "y": 2580,
+    "y": 3120,
     "wires": []
   }
 ]

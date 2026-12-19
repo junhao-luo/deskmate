@@ -75,12 +75,12 @@ const fieldFn = (id, field, wires) => ({
   id, type: 'change', z: TAB, name: field, rules: [{ t: 'set', p: 'payload', pt: 'msg', to: 'payload.' + field, tot: 'msg' }],
   ...at(380), wires: [wires],
 });
-const gauge = (id, group, order, label, units, min, max, seg1, seg2) => ({
+const gauge = (id, group, order, label, units, min, max, seg1, seg2, colors = ['#2e9e44', '#e0a100', '#d64545']) => ({
   id, type: 'ui_gauge', z: TAB, group, order, width: 4, height: 3, gtype: 'gage', title: label, label: units,
-  format: '{{value}}', min, max, colors: ['#2e9e44', '#e0a100', '#d64545'], seg1, seg2, ...at(620), wires: [],
+  format: '{{value}}', min, max, colors, seg1, seg2, ...at(620), wires: [],
 });
-const chart = (id, group, order, label, ymin, ymax) => ({
-  id, type: 'ui_chart', z: TAB, group, order, width: 8, height: 3, label, chartType: 'line', legend: 'false',
+const chart = (id, group, order, label, ymin, ymax, width = 8) => ({
+  id, type: 'ui_chart', z: TAB, group, order, width, height: 3, label, chartType: 'line', legend: 'false',
   xformat: 'HH:mm', interpolate: 'linear', ymin, ymax, removeOlder: '30', removeOlderUnit: '60',
   removeOlderPoints: '', useOldStyle: false, outputs: 1, ...at(620), wires: [[]],
 });
@@ -89,13 +89,27 @@ const button = (id, group, order, label, topic, payload, width = 2, to = 'dm_pub
   payload, payloadType: 'json', topic, topicType: 'str', ...at(150), wires: [[to]],
 });
 
-const GROUPS = [
-  ['dm_g_status', 'Module status', 1, 8],
-  ['dm_g_air', 'Air', 2, 12],
-  ['dm_g_desk', 'Desk', 3, 12],
-  ['dm_g_ctrl', 'Controls', 4, 8],
-  ['dm_g_cam', 'Head camera', 5, 8],
+// Dashboard pages (tabs in the side menu), then the cards (groups) on each page: [id, title, page, order, width]
+const TABS = [
+  ['dm_ui_tab', 'Overview', 'dashboard'],
+  ['dm_ui_air', 'Air', 'cloud'],
+  ['dm_ui_desk', 'Desk', 'desktop_windows'],
+  ['dm_ui_head', 'Head', 'videocam'],
+  ['dm_ui_ctrl', 'Controls', 'tune'],
 ];
+const GROUPS = [
+  ['dm_g_status', 'Module status', 'dm_ui_tab', 1, 8],
+  ['dm_g_voice', 'Voice faces', 'dm_ui_tab', 2, 6],
+  ['dm_g_air', 'CO₂ · temperature · humidity (SCD41)', 'dm_ui_air', 1, 12],
+  ['dm_g_desk', 'Distance · light · sound', 'dm_ui_desk', 1, 12],
+  ['dm_g_cam', 'Head camera', 'dm_ui_head', 1, 8],
+  ['dm_g_rec', 'Record to MP4', 'dm_ui_head', 2, 6],
+  ['dm_g_ctrl', 'Faces on the body screen', 'dm_ui_ctrl', 1, 6],
+  ['dm_g_buzz', 'Buzzer', 'dm_ui_ctrl', 2, 6],
+  ['dm_g_ir', 'Table-edge sensor calibration', 'dm_ui_ctrl', 3, 6],
+];
+const FACES = [['😊', 'happy'], ['😴', 'sleepy'], ['😢', 'sad'], ['😟', 'worried'], ['😠', 'angry'], ['🤔', 'curious'],
+  ['😜', 'silly'], ['🤢', 'disgusted'], ['😨', 'scared'], ['😬', 'nervous'], ['😌', 'relaxed'], ['😳', 'shy']];
 
 const flow = [
   { id: TAB, type: 'tab', label: 'DeskMate', info: 'DeskMate: sensor dashboard, module status, controls, camera, and a copy of every message to the course broker' },
@@ -109,8 +123,8 @@ const flow = [
     clientid: 'D1478289', autoConnect: true, usetls: true, tls: 'dm_tls', protocolVersion: 4, keepalive: 60, cleansession: true },
   { id: 'dm_tls', type: 'tls-config', name: 'clearsky tls', servername: 'mqtt.clearsky.idv.tw', verifyservercert: true },
 
-  { id: 'dm_ui_tab', type: 'ui_tab', name: 'DeskMate', icon: 'dashboard', order: 1, disabled: false, hidden: false },
-  ...GROUPS.map(([id, name, order, width]) => ({ id, type: 'ui_group', name, tab: 'dm_ui_tab', order, disp: true, width, collapse: false })),
+  ...TABS.map(([id, name, icon], i) => ({ id, type: 'ui_tab', name, icon, order: i + 1, disabled: false, hidden: false })),
+  ...GROUPS.map(([id, name, tab, order, width]) => ({ id, type: 'ui_group', name, tab, order, disp: true, width, collapse: false })),
 
   // ---- module status table ----
   mqttIn('dm_in_status', ROOT + '+/status', 'utf8', ['dm_fn']),
@@ -127,30 +141,30 @@ const flow = [
   gauge('dm_co2_g', 'dm_g_air', 1, 'CO₂', 'ppm', 400, 2000, 1000, 1500),
   chart('dm_co2_c', 'dm_g_air', 2, 'CO₂ (ppm, last 30 min)', '400', ''),
   fieldFn('dm_temp', 'temp', ['dm_temp_c']),
-  chart('dm_temp_c', 'dm_g_air', 3, 'Temperature (°C)', '', ''),
+  chart('dm_temp_c', 'dm_g_air', 3, 'Temperature (°C)', '', '', 6),
   fieldFn('dm_hum', 'hum', ['dm_hum_c']),
-  chart('dm_hum_c', 'dm_g_air', 4, 'Humidity (%)', '0', '100'),
+  chart('dm_hum_c', 'dm_g_air', 4, 'Humidity (%)', '0', '100', 6),
 
   // ---- desk: distance, light, sound ----
   fieldFn('dm_dist', 'dist_cm', ['dm_dist_g']),
-  gauge('dm_dist_g', 'dm_g_desk', 1, 'Distance to you', 'cm', 0, 200, 40, 41),
+  gauge('dm_dist_g', 'dm_g_desk', 1, 'Distance to screen', 'cm', 0, 200, 40, 41, ['#d64545', '#d64545', '#2e9e44']),  // closer than 40 cm is red
   fieldFn('dm_light', 'light', ['dm_light_c']),
-  chart('dm_light_c', 'dm_g_desk', 2, 'Light (0-4095)', '0', ''),
+  chart('dm_light_c', 'dm_g_desk', 2, 'Light (0–4095, higher = brighter)', '0', ''),
   { id: 'dm_hmic', type: 'change', z: TAB, name: 'head mic', rules: [{ t: 'set', p: 'payload', pt: 'msg', to: 'payload.mic', tot: 'msg' }],
     ...at(380), wires: [['dm_mic_c']] },
-  chart('dm_mic_c', 'dm_g_desk', 3, 'Sound level', '0', ''),
+  chart('dm_mic_c', 'dm_g_desk', 3, 'Sound level (head mic)', '0', '', 12),
 
   // ---- controls: face on the body OLED, buzzer and mute on whichever board has the buzzer ----
-  button('dm_b_happy', 'dm_g_ctrl', 1, '😊 Happy', ROOT + 'body/cmd', '{"face":"happy"}'),
-  button('dm_b_sleepy', 'dm_g_ctrl', 2, '😴 Sleepy', ROOT + 'body/cmd', '{"face":"sleepy"}'),
-  button('dm_b_worried', 'dm_g_ctrl', 3, '😟 Worried', ROOT + 'body/cmd', '{"face":"worried"}'),
-  button('dm_b_sad', 'dm_g_ctrl', 4, '😢 Sad', ROOT + 'body/cmd', '{"face":"sad"}'),
-  button('dm_b_alert', 'dm_g_ctrl', 5, '🔔 Alert', ROOT + 'head/cmd', '{"buzzer":"alert"}'),
-  button('dm_b_chirp', 'dm_g_ctrl', 6, '🐦 Chirp', ROOT + 'head/cmd', '{"buzzer":"chirp"}'),
+  ...FACES.map(([icon, face], i) => button('dm_b_' + face, 'dm_g_ctrl', i + 1, icon + ' ' + face[0].toUpperCase() + face.slice(1),
+    ROOT + 'body/cmd', JSON.stringify({ face }))),
+  button('dm_b_alert', 'dm_g_buzz', 1, '🔔 Alert', ROOT + 'head/cmd', '{"buzzer":"alert"}', 3),
+  button('dm_b_chirp', 'dm_g_buzz', 2, '🐦 Chirp', ROOT + 'head/cmd', '{"buzzer":"chirp"}', 3),
   // IR edge calibration: hold the body over the table, press the first; over the edge, press the second
-  button('dm_b_irt', 'dm_g_ctrl', 8, 'IR: over table', ROOT + 'body/cmd', '{"ir_cal":"table"}', 4),
-  button('dm_b_ire', 'dm_g_ctrl', 9, 'IR: over edge', ROOT + 'body/cmd', '{"ir_cal":"edge"}', 4),
-  { id: 'dm_mute', type: 'ui_switch', z: TAB, group: 'dm_g_ctrl', order: 7, width: 4, height: 1, label: 'Mute buzzer',
+  { id: 'dm_ir_help', type: 'ui_text', z: TAB, group: 'dm_g_ir', order: 1, width: 6, height: 1, name: 'IR help', label: '',
+    format: 'Hold the body over the table, press 1; then over the edge, press 2.', layout: 'row-left', ...at(150), wires: [] },
+  button('dm_b_irt', 'dm_g_ir', 2, '1 · Over table', ROOT + 'body/cmd', '{"ir_cal":"table"}', 3),
+  button('dm_b_ire', 'dm_g_ir', 3, '2 · Over edge', ROOT + 'body/cmd', '{"ir_cal":"edge"}', 3),
+  { id: 'dm_mute', type: 'ui_switch', z: TAB, group: 'dm_g_buzz', order: 3, width: 6, height: 1, label: 'Mute buzzer',
     passthru: false, topic: ROOT + 'head/cmd', topicType: 'str', onvalue: '{"mute":true}', onvalueType: 'json',
     offvalue: '{"mute":false}', offvalueType: 'json', ...at(150), wires: [['dm_pub']] },
   { id: 'dm_pub', type: 'mqtt out', z: TAB, name: 'commands', topic: '', qos: '1', retain: 'false', broker: 'dm_broker', ...at(640), wires: [] },
@@ -162,9 +176,8 @@ const flow = [
     storeOutMessages: true, fwdInMessages: false, resendOnRefresh: true, templateScope: 'local', ...at(640), wires: [[]] },
 
   // ---- record the head camera + mic to an MP4 on this PC (ffmpeg must be on PATH) ----
-  { id: 'dm_g_rec', type: 'ui_group', name: 'Record', tab: 'dm_ui_tab', order: 6, disp: true, width: 8, collapse: false },
-  button('dm_b_rec', 'dm_g_rec', 1, '⏺ Record', 'record', '"start"', 4, 'dm_rec_fn'),
-  button('dm_b_stop', 'dm_g_rec', 2, '⏹ Stop', 'record', '"stop"', 4, 'dm_rec_fn'),
+  button('dm_b_rec', 'dm_g_rec', 1, '⏺ Record', 'record', '"start"', 3, 'dm_rec_fn'),
+  button('dm_b_stop', 'dm_g_rec', 2, '⏹ Stop', 'record', '"stop"', 3, 'dm_rec_fn'),
   // Sound and picture are captured separately, then joined on Stop. One ffmpeg reading both
   // streams starved the audio (it stops reading one input while it waits on the other), so the
   // head dropped samples and the sound drifted. Each capture notes when its first data arrived,
@@ -230,15 +243,15 @@ function join() {
 }
 context.set('rec', rec);
 return { payload: 'Recording → ' + file };` },
-  { id: 'dm_rec_status', type: 'ui_text', z: TAB, group: 'dm_g_rec', order: 3, width: 8, height: 1, name: 'record status',
+  { id: 'dm_rec_status', type: 'ui_text', z: TAB, group: 'dm_g_rec', order: 3, width: 6, height: 1, name: 'record status',
     label: '', format: '{{msg.payload}}', layout: 'row-left', ...at(1080), wires: [] },
   { id: 'dm_ip_store', type: 'change', z: TAB, name: 'remember head IP', rules: [{ t: 'set', p: 'head_ip', pt: 'flow', to: 'payload', tot: 'msg' }],
     ...at(400), wires: [[]] },
   // ---- voice faces (src/voice_faces.py): last word heard by the head mic ----
-  { id: 'dm_g_voice', type: 'ui_group', name: 'Voice faces', tab: 'dm_ui_tab', order: 7, disp: true, width: 8, collapse: false },
   mqttIn('dm_in_voice', ROOT + 'pc/voice', 'json', ['dm_voice_text']),
-  { id: 'dm_voice_text', type: 'ui_text', z: TAB, group: 'dm_g_voice', order: 1, width: 8, height: 1, name: 'last heard',
-    label: 'Last heard', format: '{{msg.payload.word}} → {{msg.payload.face}}', layout: 'row-spread', ...at(640), wires: [] },  // ---- PC reminders (Sunday's Python) as pop-up notifications ----
+  { id: 'dm_voice_text', type: 'ui_text', z: TAB, group: 'dm_g_voice', order: 1, width: 6, height: 1, name: 'last heard',
+    label: 'Last heard', format: '{{msg.payload.word}} → {{msg.payload.face}}', layout: 'row-spread', ...at(640), wires: [] },
+  // ---- PC reminders (Sunday's Python) as pop-up notifications ----
   mqttIn('dm_in_alert', ROOT + 'pc/alert', 'json', ['dm_alert_msg']),
   fieldFn('dm_alert_msg', 'msg', ['dm_toast']),  // show only the sentence, e.g. "CO₂ 1600 ppm: open a window now"
   { id: 'dm_toast', type: 'ui_toast', z: TAB, position: 'top right', displayTime: '6', highlight: '#d64545', outputs: 0,
