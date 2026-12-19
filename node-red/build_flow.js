@@ -165,45 +165,70 @@ const flow = [
   { id: 'dm_g_rec', type: 'ui_group', name: 'Record', tab: 'dm_ui_tab', order: 6, disp: true, width: 8, collapse: false },
   button('dm_b_rec', 'dm_g_rec', 1, '⏺ Record', 'record', '"start"', 4, 'dm_rec_fn'),
   button('dm_b_stop', 'dm_g_rec', 2, '⏹ Stop', 'record', '"stop"', 4, 'dm_rec_fn'),
-  // Spawns ffmpeg itself (not the exec node: on Windows that kills only cmd.exe, and ffmpeg keeps running).
-  // Stop sends "q" so ffmpeg finishes the MP4 properly and it opens in any player.
+  // Sound and picture are captured separately, then joined on Stop. One ffmpeg reading both
+  // streams starved the audio (it stops reading one input while it waits on the other), so the
+  // head dropped samples and the sound drifted. Each capture notes when its first data arrived,
+  // and the join step uses that difference to line them up.
   { id: 'dm_rec_fn', type: 'function', z: TAB, name: 'record with ffmpeg', outputs: 1, ...at(400), wires: [['dm_rec_status']],
-    libs: [{ var: 'cp', module: 'child_process' }],
-    func: `const proc = context.get('proc');
+    libs: [{ var: 'cp', module: 'child_process' }, { var: 'http', module: 'http' }, { var: 'fs', module: 'fs' }],
+    finalize: `const r = context.get('rec'); if (r) r.stop();`,  // a redeploy must not orphan ffmpeg
+    func: `let rec = context.get('rec');
 if (msg.payload === 'stop') {
-    if (!proc) return { payload: 'Not recording' };
-    proc.stdin.write('q');
+    if (!rec) return { payload: 'Not recording' };
+    rec.stop();
     return { payload: 'Finishing the file…' };
 }
-if (proc) return { payload: 'Already recording ' + context.get('file') };
+if (rec) return { payload: 'Already recording ' + rec.file };
 const ip = flow.get('head_ip');
 if (!ip) return { payload: 'Head camera not online' };
 const t = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '_');
-const file = env.get('USERPROFILE') + '\\\\Videos\\\\DeskMate\\\\deskmate_' + t + '.mp4';
-// Both streams get arrival-time stamps against one shared start t0, so they line up.
-// Audio is timed by its sample count from its first arrival (steadier than per-packet arrival).
-// AV_LAG_S: how much later than the sound the picture arrives; tune with a clap test (positive = pull video earlier).
-const AV_LAG_S = 0;
-const t0 = Date.now() / 1000;
-const fc = '[0:v]setpts=PTS-' + (t0 + AV_LAG_S) + '/TB,scale=out_range=tv[v];' +
-           '[1:a]asetpts=STARTPTS-' + t0 + '/TB+N/SR/TB,volume=4[a]';
-const args = ['-hide_banner', '-loglevel', 'error', '-y', '-copyts',
+const base = env.get('USERPROFILE') + '\\\\Videos\\\\DeskMate\\\\deskmate_' + t;
+const file = base + '.mp4', vtmp = base + '_v.mkv', atmp = base + '_a.pcm';
+const T0 = Date.now() / 1000;
+
+// Picture: frames stamped on arrival, relative to T0 (the frame rate varies).
+const v = cp.spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-copyts',
     '-probesize', '32', '-analyzeduration', '0', '-use_wallclock_as_timestamps', '1', '-f', 'mjpeg', '-i', 'http://' + ip + '/stream',
-    '-use_wallclock_as_timestamps', '1', '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', 'http://' + ip + '/audio',
-    '-filter_complex', fc, '-map', '[v]', '-map', '[a]',
-    '-t', '600',  // 10 min cap
-    '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
-    '-movflags', '+faststart', file];
-const p = cp.spawn('ffmpeg', args, { windowsHide: true });
-let err = '';
-p.stderr.on('data', (d) => { err += d; });
-p.on('error', (e) => node.send({ payload: 'Could not start ffmpeg: ' + e.message }));
-p.on('exit', (code) => {
-    context.set('proc', null);
-    node.send({ payload: code === 0 ? 'Saved ' + file : 'ffmpeg failed (' + code + '): ' + err.trim().slice(0, 150) });
+    '-t', '600', '-vf', 'setpts=PTS-' + T0 + '/TB,scale=out_range=tv',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', vtmp], { windowsHide: true });
+let verr = '';
+v.stderr.on('data', (d) => { verr += d; });
+
+// Sound: raw 16 kHz 16-bit mono PCM straight to a file; A0 = when its first sample was heard.
+const out = fs.createWriteStream(atmp);
+let A0 = null;
+const req = http.get('http://' + ip + '/audio', (res) => {
+    res.on('data', (d) => { if (A0 === null) A0 = Date.now() / 1000 - d.length / 32000; });
+    res.pipe(out);
 });
-context.set('proc', p);
-context.set('file', file);
+req.on('error', () => {});
+
+let vDone = false, aDone = false, stopping = false;
+const timer = setTimeout(() => rec.stop(), 600e3);  // 10 min cap
+rec = { file, stop() {
+    if (stopping) return; stopping = true; clearTimeout(timer);
+    v.stdin.write('q');
+    req.destroy(); out.end();
+} };
+out.on('finish', () => { aDone = true; join(); });
+v.on('exit', () => { vDone = true; join(); });
+function join() {
+    if (!vDone || !aDone) return;
+    const off = A0 === null ? 0 : A0 - T0;
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', vtmp];
+    if (A0 !== null) args.push('-itsoffset', String(off), '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', atmp,
+        '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-af', 'volume=4');
+    args.push('-c:v', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', file);
+    const m = cp.spawn('ffmpeg', args, { windowsHide: true });
+    let merr = '';
+    m.stderr.on('data', (d) => { merr += d; });
+    m.on('exit', (code) => {
+        context.set('rec', null);
+        if (code === 0) { fs.unlink(vtmp, () => {}); fs.unlink(atmp, () => {}); }
+        node.send({ payload: code === 0 ? 'Saved ' + file : 'Join failed (' + code + '): ' + (merr || verr).trim().slice(0, 150) });
+    });
+}
+context.set('rec', rec);
 return { payload: 'Recording → ' + file };` },
   { id: 'dm_rec_status', type: 'ui_text', z: TAB, group: 'dm_g_rec', order: 3, width: 8, height: 1, name: 'record status',
     label: '', format: '{{msg.payload}}', layout: 'row-left', ...at(1080), wires: [] },
