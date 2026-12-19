@@ -180,12 +180,19 @@ const ip = flow.get('head_ip');
 if (!ip) return { payload: 'Head camera not online' };
 const t = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '_');
 const file = env.get('USERPROFILE') + '\\\\Videos\\\\DeskMate\\\\deskmate_' + t + '.mp4';
-const args = ['-hide_banner', '-loglevel', 'error', '-y',
-    // video gets arrival-time stamps (the frame rate varies); audio is timed by its sample count
+// Both streams get arrival-time stamps against one shared start t0, so they line up.
+// Audio is timed by its sample count from its first arrival (steadier than per-packet arrival).
+// AV_LAG_S: how much later than the sound the picture arrives; tune with a clap test (positive = pull video earlier).
+const AV_LAG_S = 0;
+const t0 = Date.now() / 1000;
+const fc = '[0:v]setpts=PTS-' + (t0 + AV_LAG_S) + '/TB,scale=out_range=tv[v];' +
+           '[1:a]asetpts=STARTPTS-' + t0 + '/TB+N/SR/TB,volume=4[a]';
+const args = ['-hide_banner', '-loglevel', 'error', '-y', '-copyts',
     '-probesize', '32', '-analyzeduration', '0', '-use_wallclock_as_timestamps', '1', '-f', 'mjpeg', '-i', 'http://' + ip + '/stream',
-    '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', 'http://' + ip + '/audio',
+    '-use_wallclock_as_timestamps', '1', '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', 'http://' + ip + '/audio',
+    '-filter_complex', fc, '-map', '[v]', '-map', '[a]',
     '-t', '600',  // 10 min cap
-    '-vf', 'scale=out_range=tv', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-af', 'volume=4',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
     '-movflags', '+faststart', file];
 const p = cp.spawn('ffmpeg', args, { windowsHide: true });
 let err = '';
