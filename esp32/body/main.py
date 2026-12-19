@@ -296,6 +296,7 @@ def connect():
     """(Re)connect Wi-Fi and MQTT, waiting 1, 2, 4 ... up to 30 s between tries. Never gives up."""
     global client
     delay = 1
+    fails = 0
     while True:
         try:
             if not wlan.isconnected():
@@ -324,6 +325,13 @@ def connect():
                 return
         except Exception as e:
             print("connect failed:", e)
+            fails += 1
+            # Wi-Fi can report "connected" while the link is dead (seen 2026-12-19: stuck on "broker...").
+            if fails % 3 == 0:
+                print("dropping Wi-Fi to reconnect it")
+                wlan.disconnect()
+            if fails >= 12:  # about 5 minutes of failures: start clean
+                machine.reset()
         print("retry in", delay, "s")
         time.sleep(delay)
         delay = min(delay * 2, 30)
