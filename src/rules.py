@@ -56,7 +56,7 @@ REACTIONS = {
     "co2_warn": ("Air is\ngetting\nstale~", "nervous", "chirp"),
     "too_close": ("Too\nclose!\nBack up~", "scared", "chirp"),
     "too_dark": ("So dark\nLamp\nplease!", "sleepy", "chirp"),
-    "lamp": ("Lamp\nplease!\nEyes hurt", "sleepy", "chirp"),
+    "lamp": ("Lamp\nplease!\nOuch~", "sleepy", "chirp"),
     "water": ("Drink\nsome\nwater~", "happy", "chirp"),
     "posture": ("Sit up\nstraight!", "worried", "chirp"),
     "stand_up": ("Stretch\ntime!", "curious", "chirp"),

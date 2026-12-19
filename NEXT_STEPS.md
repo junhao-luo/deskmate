@@ -7,6 +7,8 @@ Reminders for someone stuck in work mode: open a window (CO2), sit back (distanc
 (dark room + bright screen), table edge, Pomodoro, and from the camera: drink water, fix posture, stand up.
 Each alert: head buzzer -> short cute OLED message (3 s) -> reaction face (src/rules.py REACTIONS).
 
+- **Pet mode (new, official):** the robot moves around the desk like a cute pet: idle wandering, small wiggles and head tilts, turns toward the user (pan-tilt + camera face position), happy spin after a reaction. The underside TCRT5000 edge sensor stops it at the table edge (back up and turn), so it never drives off. Toggle: dashboard Controls page + CLI menu entry. Drive commands via body/drive, every move self-stops after ms.
+
 ## Status
 - [x] Body sensors, head camera/mic/buzzer, MQTT, Node-RED pages, PC Python (main, rules, storage, mqtt_client)
 - [x] Alert reactions on OLED + buzzer
@@ -15,6 +17,7 @@ Each alert: head buzzer -> short cute OLED message (3 s) -> reaction face (src/r
 - [x] rules.py: "lamp" alert (dark + screen_bright), reactions for water/posture/stand_up, thresholds water_min/stand_min/posture_s; mqtt_client.react() sends alert + buzzer + OLED
 - [ ] screen brightness reading: Windows WmiMonitorBrightness, add as reading["screen"] in main.py (cache 60 s)
 - [ ] Motors + pan-tilt on the perfboard (Mon 12/21), dashboard drive/pan-tilt buttons
+- [ ] Pet mode: body-side wander loop with edge stop, wiggle/tilt/spin moves, face-follow turn, dashboard toggle (body/cmd {"pet":true}) and CLI menu item
 - [ ] Tests T1-T10 + new ones, diagrams, slides, video (Tue 12/22)
 
 ## Perfboard pin plan (car rebuild guide + today's sensors)
@@ -36,4 +39,5 @@ The 30-pin CH340 board has a broken GPIO27, which the FL motor needs.
 | head S3 GPIO 41 / 42 | pan / tilt servo signal | servos move the head camera, power from Mini 560 5 V |
 | 3V3 | driver VCC + STBY, sensors | |
 | VIN 5 V | SCD41 | |
+
 
