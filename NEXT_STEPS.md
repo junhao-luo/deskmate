@@ -20,24 +20,30 @@ Each alert: head buzzer -> short cute OLED message (3 s) -> reaction face (src/r
 - [ ] Pet mode: body-side wander loop with edge stop, wiggle/tilt/spin moves, face-follow turn, dashboard toggle (body/cmd {"pet":true}) and CLI menu item
 - [ ] Tests T1-T10 + new ones, diagrams, slides, video (Tue 12/22)
 
-## Perfboard pin plan (car rebuild guide + today's sensors)
-Assumption: the 38-pin DevKitC (CP2102) from the car guide is the body on the perfboard.
-The 30-pin CH340 board has a broken GPIO27, which the FL motor needs.
+## Build order (user wants ALL of these as official features)
+PC side first (cheap), motion on Monday 12/21:
+1. [x] CO2 / too close / lamp / table edge / Pomodoro alerts with buzzer + OLED text + face
+2. [x] vision.py: drink water, posture, stand-up (tests pass; live camera check still to do)
+3. [ ] Snooze button (dashboard + CLI, silences all reminders 10 min) and daily water goal (count seen drinks, show x/8 on the dashboard)
+4. [ ] Eye rest 20-20-20: every 20 min of seated time, "look far away 20 s"
+5. [ ] Noise warning from the head mic level (rule + threshold in config)
+6. [ ] Comfort score 0-100 from CO2, temperature, humidity, light and noise (one function, dashboard gauge)
+7. [ ] Daily summary from data/readings.csv (avg/max/min plus alerts count) printed at quit / menu item
+8. [ ] Away mode: no person seen for ABSENT_S, so reminders pause and the face sleeps
+9. [ ] Screen brightness reading for the lamp rule (WmiMonitorBrightness, reading["screen"])
+10. [ ] Motors + pan-tilt on the perfboard, dashboard drive/pan-tilt buttons (Mon)
+11. [ ] Pet mode (wander, wiggle, head tilt, turn toward user, happy spin; dashboard toggle + CLI item)
+12. [ ] Edge guard: the TCRT5000 stops and backs away from the edge in every drive mode
+13. [ ] Come-to-me: after a reminder is ignored for 2 min, the robot drives toward the user (face position), stops at 30 cm
+14. [ ] Tests T1-T10 + new ones, diagrams, slides, video (Tue 12/22)
 
-| Pin | Use | Note |
-|---|---|---|
-| 25 / 26 / 27 | FL PWMA / AIN1 / AIN2 | Driver F |
-| 14 / 32 / 33 | FR PWMB / BIN1 / BIN2 | Driver F |
-| 18 / 19 / 23 | RL PWMA / AIN1 / AIN2 | Driver R |
-| 4 / 16 / 17 | RR PWMB / BIN1 / BIN2 | Driver R |
-| 21 / 22 | I2C SDA / SCL: OLED + SCD41 | shared bus, unchanged |
-| 13 | HC-SR04 TRIG | was 23 (now RL AIN2) |
-| 36 (VP) | HC-SR04 ECHO | was 34 (now battery sense) |
-| 34 | battery divider 20k/10k | from car guide |
-| 35 | LDR | unchanged |
-| 39 (VN) | TCRT5000 AO | unchanged |
-| head S3 GPIO 41 / 42 | pan / tilt servo signal | servos move the head camera, power from Mini 560 5 V |
-| 3V3 | driver VCC + STBY, sensors | |
-| VIN 5 V | SCD41 | |
-
-
+## Wiring: the SOLDERED perfboard is the source of truth (user decision 2026-12-20)
+All firmware, config and tests must follow it, not the sensor pins we used on the breadboard.
+UNRESOLVED, ask the user before touching firmware pins:
+- The car rebuild guide has rear driver RL 18/19/23 and RR 4/16/17, OLED on 21/22, battery sense 34, spare 13.
+  Other notes say the rear driver was soldered on 21/22 with servos on 15/5. Which one is soldered?
+- Which board is soldered: the current 30-pin body has a BROKEN GPIO27 (the FL motor needs it).
+- Pins that conflict with today's sensors: HC-SR04 TRIG 23, ECHO 34, I2C 21/22 (OLED + SCD41).
+  Move the sensors to free pins (13, 36, 39 and 35 are input-capable and free in the guide) once the real map is known.
+- Pan-tilt servos: GPIO 15/5 (older guide) vs head S3 GPIO 41/42 (my guess). Use whatever is soldered.
+Once the user confirms: update esp32/body/main.py pins, this file, the tests and the slides in one commit.
