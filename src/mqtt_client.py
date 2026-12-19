@@ -7,7 +7,7 @@ import paho.mqtt.client as mqtt
 
 ROOT = "D1478289/aita/esp32/deskmate/"
 BROKER = os.environ.get("DESKMATE_BROKER", "127.0.0.1")  # Mosquitto on this PC
-PORT = 1883
+PORT = int(os.environ.get("DESKMATE_PORT", "1883"))
 SUBSCRIPTIONS = [ROOT + "+/sensors", ROOT + "+/status", ROOT + "head/sound"]
 
 

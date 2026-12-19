@@ -239,7 +239,8 @@ return { payload: 'Recording → ' + file };` },
   mqttIn('dm_in_voice', ROOT + 'pc/voice', 'json', ['dm_voice_text']),
   { id: 'dm_voice_text', type: 'ui_text', z: TAB, group: 'dm_g_voice', order: 1, width: 8, height: 1, name: 'last heard',
     label: 'Last heard', format: '{{msg.payload.word}} → {{msg.payload.face}}', layout: 'row-spread', ...at(640), wires: [] },  // ---- PC reminders (Sunday's Python) as pop-up notifications ----
-  mqttIn('dm_in_alert', ROOT + 'pc/alert', 'utf8', ['dm_toast']),
+  mqttIn('dm_in_alert', ROOT + 'pc/alert', 'json', ['dm_alert_msg']),
+  fieldFn('dm_alert_msg', 'msg', ['dm_toast']),  // show only the sentence, e.g. "CO₂ 1600 ppm: open a window now"
   { id: 'dm_toast', type: 'ui_toast', z: TAB, position: 'top right', displayTime: '6', highlight: '#d64545', outputs: 0,
     sendall: true, raw: false, topic: 'DeskMate', name: 'reminder', ...at(640), wires: [] },
 
