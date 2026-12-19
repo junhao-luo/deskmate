@@ -33,6 +33,13 @@ mic = I2S(0, sck=Pin(14), ws=Pin(21), sd=Pin(47), mode=I2S.RX, bits=32,
           format=I2S.MONO, rate=16000, ibuf=8000)
 mic_buf = array.array("i", bytes(4 * 800))  # 800 samples = 50 ms at 16 kHz
 buzzer = PWM(Pin(1), freq=1000, duty_u16=0)
+
+# Onboard RGB LED (WS2812 on GPIO 48) and blue LED (GPIO 2) off, so they don't light up the camera image
+import neopixel
+rgb = neopixel.NeoPixel(Pin(48), 1)
+rgb[0] = (0, 0, 0)
+rgb.write()
+Pin(2, Pin.OUT, value=0)
 muted = False
 
 TONES = {
