@@ -267,6 +267,27 @@ def draw_face(name, line=""):
         print("OLED write failed:", e)
 
 
+def draw_say(text):
+    """Show a short message in double-size letters, up to 3 lines of 8 characters ("\\n" splits lines), centred."""
+    if not oled:
+        return
+    lines = text.split("\n")[:3]
+    oled.fill(0)
+    oled.rect(0, 0, 128, 64, 1)
+    y = (64 - 18 * len(lines)) // 2 + 1
+    for line in lines:
+        line = line[:8]
+        x = (128 - 16 * len(line)) // 2
+        for ch in line:
+            _big_char(oled, ch, x, y, 2)
+            x += 16
+        y += 18
+    try:
+        oled.show()
+    except OSError as e:
+        print("OLED write failed:", e)
+
+
 def on_cmd(topic, msg):
     """Handle {"face":"sleepy"} or {"ir_cal":"table"|"edge"}. Buzzer commands go to the head board."""
     print("cmd:", msg)
@@ -275,6 +296,9 @@ def on_cmd(topic, msg):
     except ValueError:
         print("bad cmd JSON")
         return
+    if "say" in cmd:  # an alert: cute message first, then the face below
+        draw_say(cmd["say"])
+        time.sleep(3)
     if "face" in cmd:
         draw_face(cmd["face"])
     if cmd.get("ir_cal") in ("table", "edge"):  # store the current IR level as the table or edge reference

@@ -3,6 +3,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from rules import DEFAULT_THRESHOLDS as T, check_reading, due_alerts, pomodoro_step, start_pomodoro  # noqa: E402
+import rules  # noqa: E402
 
 
 def types(reading):
@@ -47,3 +48,13 @@ def test_cooldown_blocks_repeats():
     assert due_alerts(a, last, 120, now=1000) == a
     assert due_alerts(a, last, 120, now=1100) == []
     assert due_alerts(a, last, 120, now=1121) == a
+
+
+def test_edge_alert_and_reactions():
+    alerts = rules.check_reading({"edge": True, "ir": 3100}, rules.DEFAULT_THRESHOLDS)
+    assert [a["type"] for a in alerts] == ["table_edge"]
+    body, head = rules.reaction_for(alerts[0])
+    assert body["face"] == "panic" and head == {"buzzer": "alert"}
+    for text, face, sound in rules.REACTIONS.values():  # every message fits the OLED in double-size letters
+        assert all(len(line) <= 8 for line in text.split("\n")) and text.count("\n") <= 2
+    assert rules.reaction_for({"type": "unknown"}) == (None, None)

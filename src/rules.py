@@ -35,7 +35,30 @@ def check_reading(reading, thresholds):
     light = reading.get("light")
     if light is not None and light < thresholds["light_min"]:
         alerts.append({"type": "too_dark", "value": light, "msg": f"Light {light:.0f}: turn on a lamp"})
+    if reading.get("edge") is True:
+        alerts.append({"type": "table_edge", "value": reading.get("ir"), "msg": "DeskMate is at the table edge!"})
     return alerts
+
+
+# How the robot reacts to each alert: a short cute OLED message (at most 8 characters a line,
+# since the body draws it in double-size letters), then a face, plus a buzzer sound on the head.
+REACTIONS = {
+    "co2_high": ("Stuffy!\nOpen a\nwindow~", "worried", "alert"),
+    "co2_warn": ("Air is\ngetting\nstale~", "nervous", "chirp"),
+    "too_close": ("Too\nclose!\nBack up~", "scared", "chirp"),
+    "too_dark": ("So dark\nLamp\nplease!", "sleepy", "chirp"),
+    "table_edge": ("Help!\nEdge!!", "panic", "alert"),
+    "pomodoro_break": ("Break\ntime!", "relaxed", "chirp"),
+    "pomodoro_work": ("Back to\nwork!", "curious", "chirp"),
+}
+
+
+def reaction_for(alert):
+    """Return (body command, head command) for an alert, or (None, None) for an unknown type."""
+    if alert["type"] not in REACTIONS:
+        return None, None
+    text, face, sound = REACTIONS[alert["type"]]
+    return {"say": text, "face": face}, {"buzzer": sound}
 
 
 def pomodoro_step(state, thresholds, now=None):

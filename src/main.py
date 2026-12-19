@@ -39,19 +39,17 @@ lock = threading.Lock()
 
 # ---------------- background: called by the MQTT thread ----------------
 def handle_alerts(alerts):
-    """Print each alert, send it to the dashboard, and make the robot react to the serious ones."""
+    """Print each alert, send it to the dashboard, and make the robot react: buzzer, OLED message, then a face."""
     for a in rules.due_alerts(alerts, state["last_sent"]):
         print(f"\n[{datetime.now():%H:%M:%S}] REMINDER: {a['msg']}")
         c = state["client"]
         if c is None:
             continue
         mqtt_client.publish_alert(c, a)
-        if a["type"] == "co2_high":
-            mqtt_client.send_command(c, "head", {"buzzer": "alert"})
-            mqtt_client.send_command(c, "body", {"face": "worried"})
-        elif a["type"] == "pomodoro_break":
-            mqtt_client.send_command(c, "head", {"buzzer": "chirp"})
-            mqtt_client.send_command(c, "body", {"face": "relaxed"})
+        body_cmd, head_cmd = rules.reaction_for(a)
+        if body_cmd:
+            mqtt_client.send_command(c, "head", head_cmd)
+            mqtt_client.send_command(c, "body", body_cmd)
 
 
 def on_data(node, kind, data):
