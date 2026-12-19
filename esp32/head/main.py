@@ -33,7 +33,7 @@ CLIENT_ID = b"D1478289-deskmate-head"
 
 cam = Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.VGA, jpeg_quality=80, fb_count=2)
 mic = I2S(0, sck=Pin(14), ws=Pin(21), sd=Pin(47), mode=I2S.RX, bits=32,
-          format=I2S.MONO, rate=16000, ibuf=16000)
+          format=I2S.MONO, rate=16000, ibuf=64000)  # 0.5 s of audio, so camera streaming can't make it drop samples
 CHUNK = 512  # samples per read = 32 ms at 16 kHz
 mic_buf = array.array("i", bytes(4 * CHUNK))
 pcm_buf = bytearray(2 * CHUNK)
@@ -97,7 +97,7 @@ async def audio_task():
             for w in audio_clients[:]:
                 try:
                     w.write(pcm_view[:2 * n])
-                    await asyncio.wait_for_ms(w.drain(), 300)  # a stalled listener must not freeze the mic
+                    await asyncio.wait_for_ms(w.drain(), 2000)  # a dead listener must not freeze the mic
                 except Exception:
                     audio_clients.remove(w)  # listener went away
 
@@ -193,6 +193,7 @@ async def handle_http(reader, writer):
             writer.write(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\n"
                          b"Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n")
             while True:
+                t0 = time.ticks_ms()
                 frame = await cam.acapture()
                 if frame is None:
                     continue
@@ -200,6 +201,8 @@ async def handle_http(reader, writer):
                 writer.write(frame)
                 writer.write(b"\r\n")
                 await writer.drain()
+                # max 10 fps per viewer, so Wi-Fi has room left for the audio stream
+                await asyncio.sleep_ms(max(0, 100 - time.ticks_diff(time.ticks_ms(), t0)))
         else:
             frame = await cam.acapture()
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(frame))
