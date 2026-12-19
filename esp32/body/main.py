@@ -123,6 +123,7 @@ FACES = {
     "scared":    ("pupils", "sad", "big_o"),
     "nervous":   ("round", "sad", "teeth"),
     "relaxed":   ("arcs", None, "smile"),
+    "shy":       ("away", None, "small_smile"),
 }
 
 
@@ -142,6 +143,8 @@ def _eyes(o, kind):
         elif kind == "wink" and x == 88:
             o.line(78, 22, 98, 22, 1)
             o.line(78, 22, 90, 16, 1)
+        elif kind == "away":  # small eyes glancing down and to the side
+            o.ellipse(x - 5, 25, 6, 7, 1, True)
         elif kind == "curious" and x == 88:
             o.ellipse(x, 22, 6, 7, 1, True)  # one eye smaller
         else:
@@ -165,6 +168,8 @@ def _mouth(o, kind):
         o.ellipse(64, 40, 16, 8, 1, True, 0b1100)
     elif kind == "frown":
         o.ellipse(64, 50, 16, 8, 1, True, 0b0011)
+    elif kind == "small_smile":
+        o.ellipse(64, 42, 8, 4, 1, True, 0b1100)
     elif kind == "o":
         o.ellipse(64, 46, 4, 4, 1)
     elif kind == "big_o":
@@ -199,6 +204,10 @@ def draw_face(name, line=""):
     _eyes(o, eyes)
     _brows(o, brows)
     _mouth(o, mouth)
+    if name == "shy":  # blush marks under both eyes
+        for x in (26, 74):
+            for dx in (0, 6, 12):
+                o.line(x + dx, 40, x + dx + 4, 35, 1)
     if name == "nervous":  # sweat drop
         o.ellipse(112, 14, 3, 5, 1, True)
     o.text(line[:16], 0, 56)

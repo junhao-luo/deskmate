@@ -21,5 +21,5 @@ def test_weak_or_unknown_ignored():
 
 
 def test_every_word_has_a_face():
-    assert len(WORDS) == 10
+    assert len(WORDS) == 11
     assert all(face for _, face in WORDS.values())

@@ -33,6 +33,7 @@ WORDS = {  # simplified: (traditional, face name on the body)
     "害怕": ("害怕", "scared"),
     "紧张": ("緊張", "nervous"),
     "舒服": ("舒服", "relaxed"),
+    "害羞": ("害羞", "shy"),
 }
 MIN_CONF = 0.6  # ignore weak matches, so background talk doesn't flip the face
 
