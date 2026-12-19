@@ -1,9 +1,9 @@
-// Builds node-red/flow.json: the DeskMate "module status" dashboard tab.
+// Builds node-red/flow.json: the DeskMate Node-RED tab (dashboard, controls, camera, copy to the course broker).
 // Run: node node-red/build_flow.js   (then import flow.json in Node-RED, or POST it to /flow)
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = 'course/115-1/D1478289/deskmate/';
+const ROOT = 'D1478289/aita/esp32/deskmate/';  // the course broker only accepts D1478289/aita/esp32/...
 const TAB = 'dm_tab';
 
 // One status function keeps the latest message from every topic in flow context,
@@ -65,24 +65,112 @@ const template = `
 <p style="font-size:12px;color:#777">green = OK · red = read failed · grey = board offline · amber = no data</p>
 `;
 
+// ---------------- helpers ----------------
+let y = 0;
+const at = (x) => ({ x, y: (y += 60) });
+const mqttIn = (id, topic, datatype, wires) => ({
+  id, type: 'mqtt in', z: TAB, name: topic.slice(ROOT.length) || topic, topic, qos: '1', datatype,
+  broker: 'dm_broker', nl: false, rap: true, rh: 0, inputs: 0, ...at(150), wires: [wires],
+});
+const fieldFn = (id, field, wires) => ({
+  id, type: 'change', z: TAB, name: field, rules: [{ t: 'set', p: 'payload', pt: 'msg', to: 'payload.' + field, tot: 'msg' }],
+  ...at(380), wires: [wires],
+});
+const gauge = (id, group, order, label, units, min, max, seg1, seg2) => ({
+  id, type: 'ui_gauge', z: TAB, group, order, width: 4, height: 3, gtype: 'gage', title: label, label: units,
+  format: '{{value}}', min, max, colors: ['#2e9e44', '#e0a100', '#d64545'], seg1, seg2, ...at(620), wires: [],
+});
+const chart = (id, group, order, label, ymin, ymax) => ({
+  id, type: 'ui_chart', z: TAB, group, order, width: 8, height: 3, label, chartType: 'line', legend: 'false',
+  xformat: 'HH:mm', interpolate: 'linear', ymin, ymax, removeOlder: '30', removeOlderUnit: '60',
+  removeOlderPoints: '', useOldStyle: false, outputs: 1, ...at(620), wires: [[]],
+});
+const button = (id, group, order, label, topic, payload) => ({
+  id, type: 'ui_button', z: TAB, group, order, width: 2, height: 1, label, tooltip: '', color: '', bgcolor: '',
+  payload, payloadType: 'json', topic, topicType: 'str', ...at(150), wires: [['dm_out']],
+});
+
+const GROUPS = [
+  ['dm_g_status', 'Module status', 1, 8],
+  ['dm_g_air', 'Air', 2, 12],
+  ['dm_g_desk', 'Desk', 3, 12],
+  ['dm_g_ctrl', 'Controls', 4, 8],
+  ['dm_g_cam', 'Head camera', 5, 8],
+];
+
 const flow = [
-  { id: TAB, type: 'tab', label: 'DeskMate status', info: 'Live status of every DeskMate module over MQTT' },
-  { id: 'dm_broker', type: 'mqtt-broker', name: 'DeskMate broker (local Mosquitto)', broker: '127.0.0.1', port: '1883',
-    clientid: '', autoConnect: true, usetls: false, protocolVersion: 4, keepalive: 60, cleansession: true },
+  { id: TAB, type: 'tab', label: 'DeskMate', info: 'DeskMate: sensor dashboard, module status, controls, camera, and a copy of every message to the course broker' },
+
+  // Boards talk to Mosquitto on this PC. The course broker allows only one client ID per
+  // student, so Node-RED is that one client and copies every DeskMate message to it.
+  { id: 'dm_broker', type: 'mqtt-broker', name: 'Local Mosquitto', broker: '127.0.0.1', port: '1883',
+    clientid: '', autoConnect: true, usetls: false, protocolVersion: 4, keepalive: 30, cleansession: true },
+  // Username and password are not stored here: deploy.js adds them from esp32/wifi_config.py
+  { id: 'dm_cs', type: 'mqtt-broker', name: 'ClearSky (course broker)', broker: 'mqtt.clearsky.idv.tw', port: '8883',
+    clientid: 'D1478289', autoConnect: true, usetls: true, tls: 'dm_tls', protocolVersion: 4, keepalive: 60, cleansession: true },
+  { id: 'dm_tls', type: 'tls-config', name: 'clearsky tls', servername: 'mqtt.clearsky.idv.tw', verifyservercert: true },
+
   { id: 'dm_ui_tab', type: 'ui_tab', name: 'DeskMate', icon: 'dashboard', order: 1, disabled: false, hidden: false },
-  { id: 'dm_ui_group', type: 'ui_group', name: 'Module status', tab: 'dm_ui_tab', order: 1, disp: true, width: 12, collapse: false },
-  { id: 'dm_in_status', type: 'mqtt in', z: TAB, name: '+/status', topic: ROOT + '+/status', qos: '1', datatype: 'utf8',
-    broker: 'dm_broker', nl: false, rap: true, inputs: 0, x: 150, y: 80, wires: [['dm_fn']] },
-  { id: 'dm_in_sensors', type: 'mqtt in', z: TAB, name: 'body/sensors', topic: ROOT + 'body/sensors', qos: '0', datatype: 'json',
-    broker: 'dm_broker', nl: false, rap: true, inputs: 0, x: 150, y: 140, wires: [['dm_fn']] },
-  { id: 'dm_in_sound', type: 'mqtt in', z: TAB, name: 'head/sound', topic: ROOT + 'head/sound', qos: '0', datatype: 'json',
-    broker: 'dm_broker', nl: false, rap: true, inputs: 0, x: 150, y: 200, wires: [['dm_fn']] },
-  { id: 'dm_tick', type: 'inject', z: TAB, name: 'every 2 s', repeat: '2', once: true, onceDelay: '1', topic: '', payload: '',
-    payloadType: 'date', props: [{ p: 'payload' }], x: 150, y: 260, wires: [['dm_fn']] },
-  { id: 'dm_fn', type: 'function', z: TAB, name: 'module status', func: statusFn, outputs: 1, x: 400, y: 170, wires: [['dm_table']] },
-  { id: 'dm_table', type: 'ui_template', z: TAB, group: 'dm_ui_group', name: 'status table', order: 1, width: 12, height: 8,
-    format: template, storeOutMessages: true, fwdInMessages: false, resendOnRefresh: true, templateScope: 'local',
-    x: 620, y: 170, wires: [[]] },
+  ...GROUPS.map(([id, name, order, width]) => ({ id, type: 'ui_group', name, tab: 'dm_ui_tab', order, disp: true, width, collapse: false })),
+
+  // ---- module status table ----
+  mqttIn('dm_in_status', ROOT + '+/status', 'utf8', ['dm_fn']),
+  mqttIn('dm_in_sensors', ROOT + 'body/sensors', 'json', ['dm_fn', 'dm_co2', 'dm_temp', 'dm_hum', 'dm_dist', 'dm_light', 'dm_mic']),
+  mqttIn('dm_in_sound', ROOT + 'head/sound', 'json', ['dm_fn', 'dm_hmic']),
+  { id: 'dm_tick', type: 'inject', z: TAB, name: 'every 2 s', repeat: '2', once: true, onceDelay: '1', topic: '',
+    payload: '', payloadType: 'date', props: [{ p: 'payload' }], ...at(150), wires: [['dm_fn']] },
+  { id: 'dm_fn', type: 'function', z: TAB, name: 'module status', func: statusFn, outputs: 1, ...at(400), wires: [['dm_table']] },
+  { id: 'dm_table', type: 'ui_template', z: TAB, group: 'dm_g_status', name: 'status table', order: 1, width: 8, height: 7,
+    format: template, storeOutMessages: true, fwdInMessages: false, resendOnRefresh: true, templateScope: 'local', ...at(640), wires: [[]] },
+
+  // ---- air: CO2, temperature, humidity ----
+  fieldFn('dm_co2', 'co2', ['dm_co2_g', 'dm_co2_c']),
+  gauge('dm_co2_g', 'dm_g_air', 1, 'CO₂', 'ppm', 400, 2000, 1000, 1500),
+  chart('dm_co2_c', 'dm_g_air', 2, 'CO₂ (ppm, last 30 min)', '400', ''),
+  fieldFn('dm_temp', 'temp', ['dm_temp_c']),
+  chart('dm_temp_c', 'dm_g_air', 3, 'Temperature (°C)', '', ''),
+  fieldFn('dm_hum', 'hum', ['dm_hum_c']),
+  chart('dm_hum_c', 'dm_g_air', 4, 'Humidity (%)', '0', '100'),
+
+  // ---- desk: distance, light, sound ----
+  fieldFn('dm_dist', 'dist_cm', ['dm_dist_g']),
+  gauge('dm_dist_g', 'dm_g_desk', 1, 'Distance to you', 'cm', 0, 200, 40, 41),
+  fieldFn('dm_light', 'light', ['dm_light_c']),
+  chart('dm_light_c', 'dm_g_desk', 2, 'Light (0-4095)', '0', ''),
+  fieldFn('dm_mic', 'mic', ['dm_mic_c']),
+  { id: 'dm_hmic', type: 'change', z: TAB, name: 'head mic', rules: [{ t: 'set', p: 'payload', pt: 'msg', to: 'payload.mic', tot: 'msg' }],
+    ...at(380), wires: [['dm_mic_c']] },
+  chart('dm_mic_c', 'dm_g_desk', 3, 'Sound level', '0', ''),
+
+  // ---- controls: face on the body OLED, buzzer and mute on whichever board has the buzzer ----
+  button('dm_b_happy', 'dm_g_ctrl', 1, '😊 Happy', ROOT + 'body/cmd', '{"face":"happy"}'),
+  button('dm_b_sleepy', 'dm_g_ctrl', 2, '😴 Sleepy', ROOT + 'body/cmd', '{"face":"sleepy"}'),
+  button('dm_b_worried', 'dm_g_ctrl', 3, '😟 Worried', ROOT + 'body/cmd', '{"face":"worried"}'),
+  button('dm_b_sad', 'dm_g_ctrl', 4, '😢 Sad', ROOT + 'body/cmd', '{"face":"sad"}'),
+  button('dm_b_alert', 'dm_g_ctrl', 5, '🔔 Alert', ROOT + 'head/cmd', '{"buzzer":"alert"}'),
+  button('dm_b_chirp', 'dm_g_ctrl', 6, '🐦 Chirp', ROOT + 'head/cmd', '{"buzzer":"chirp"}'),
+  { id: 'dm_mute', type: 'ui_switch', z: TAB, group: 'dm_g_ctrl', order: 7, width: 4, height: 1, label: 'Mute buzzer',
+    passthru: false, topic: ROOT + 'head/cmd', topicType: 'str', onvalue: '{"mute":true}', onvalueType: 'json',
+    offvalue: '{"mute":false}', offvalueType: 'json', ...at(150), wires: [['dm_out']] },
+  // shortcut: buzzer commands also go to body/cmd until the buzzer has moved to the head board
+  { id: 'dm_out', type: 'function', z: TAB, name: 'also to body', outputs: 1, ...at(400), wires: [['dm_pub']],
+    func: "node.send(msg);\nif (msg.topic.endsWith('head/cmd')) node.send({ topic: msg.topic.replace('head/cmd', 'body/cmd'), payload: msg.payload });\nreturn null;" },
+  { id: 'dm_pub', type: 'mqtt out', z: TAB, name: 'commands', topic: '', qos: '1', retain: 'false', broker: 'dm_broker', ...at(640), wires: [] },
+
+  // ---- head camera: the head publishes its IP (retained), the page shows its MJPEG stream ----
+  mqttIn('dm_in_ip', ROOT + 'head/ip', 'utf8', ['dm_cam']),
+  { id: 'dm_cam', type: 'ui_template', z: TAB, group: 'dm_g_cam', name: 'camera', order: 1, width: 8, height: 6,
+    format: '<div ng-if="!msg.payload">Waiting for the head camera…</div>\n<img ng-if="msg.payload" ng-src="http://{{msg.payload}}/stream" style="width:100%">',
+    storeOutMessages: true, fwdInMessages: false, resendOnRefresh: true, templateScope: 'local', ...at(640), wires: [[]] },
+
+  // ---- PC reminders (Sunday's Python) as pop-up notifications ----
+  mqttIn('dm_in_alert', ROOT + 'pc/alert', 'utf8', ['dm_toast']),
+  { id: 'dm_toast', type: 'ui_toast', z: TAB, position: 'top right', displayTime: '6', highlight: '#d64545', outputs: 0,
+    sendall: true, raw: false, topic: 'DeskMate', name: 'reminder', ...at(640), wires: [] },
+
+  // ---- copy everything to the course broker ----
+  mqttIn('dm_in_all', ROOT + '#', 'buffer', ['dm_cs_out']),
+  { id: 'dm_cs_out', type: 'mqtt out', z: TAB, name: 'copy to ClearSky', topic: '', qos: '0', retain: '', broker: 'dm_cs', ...at(640), wires: [] },
 ];
 
 fs.writeFileSync(path.join(__dirname, 'flow.json'), JSON.stringify(flow, null, 2));

@@ -14,10 +14,17 @@ const body = {
 };
 const url = 'http://127.0.0.1:1880/flow';
 
+// Broker login comes from the git-ignored esp32/wifi_config.py, so flow.json never holds it
+const cfg = fs.readFileSync(path.join(__dirname, '..', 'esp32', 'wifi_config.py'), 'utf8');
+const val = (k) => (cfg.match(new RegExp(`^${k}\\s*=\\s*"([^"]*)"`, 'm')) || [])[1];
+for (const n of body.configs) {
+  if (n.id === 'dm_cs') n.credentials = { user: val('COURSE_BROKER_USER'), password: val('COURSE_BROKER_PASSWORD') };
+}
+
 (async () => {
   // Node-RED gives a POSTed tab its own id, so find an earlier copy by its label
   const flows = await (await fetch('http://127.0.0.1:1880/flows')).json();
-  const old = flows.find((n) => n.type === 'tab' && n.label === tab.label);
+  const old = flows.find((n) => n.type === 'tab' && (n.label === tab.label || n.label === 'DeskMate status'));
   const exists = Boolean(old);
   const res = await fetch(exists ? `${url}/${old.id}` : url, {
     method: exists ? 'PUT' : 'POST',

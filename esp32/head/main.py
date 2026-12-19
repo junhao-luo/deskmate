@@ -10,15 +10,21 @@ import json
 import time
 
 import network
+import ssl
 from acamera import Camera, FrameSize, PixelFormat
 from machine import I2S, PWM, Pin
 from umqtt.simple import MQTTClient
 
 import wifi_config
 
+# TLS, only used when BROKER_PORT is 8883. shortcut: server certificate is not checked (CERT_NONE), add the CA file to verify it
+ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+ssl_ctx.verify_mode = ssl.CERT_NONE
+
 time.sleep(2)  # time to press Stop in Thonny before the program grabs the board
 
-ROOT = b"course/115-1/D1478289/deskmate/head/"
+# Same topic names locally and on the course broker, which only accepts D1478289/aita/...
+ROOT = b"D1478289/aita/esp32/deskmate/head/"
 T_SOUND, T_STATUS, T_CMD = ROOT + b"sound", ROOT + b"status", ROOT + b"cmd"
 CLIENT_ID = b"D1478289-deskmate-head"
 
@@ -90,7 +96,11 @@ async def connect():
                         break
                     await asyncio.sleep_ms(250)
             if wlan.isconnected():
-                c = MQTTClient(CLIENT_ID, wifi_config.BROKER_IP, port=wifi_config.BROKER_PORT, keepalive=15)
+                if network.ipconfig("dns") == "0.0.0.0":  # some phone/PC hotspots hand out no DNS server
+                    network.ipconfig(dns="8.8.8.8")
+                c = MQTTClient(CLIENT_ID, wifi_config.BROKER_HOST, port=wifi_config.BROKER_PORT, keepalive=15,
+                               user=wifi_config.BROKER_USER, password=wifi_config.BROKER_PASSWORD,
+                               ssl=ssl_ctx if wifi_config.BROKER_PORT == 8883 else False)
                 c.set_last_will(T_STATUS, b"offline", retain=True, qos=1)
                 c.set_callback(on_cmd)
                 c.connect()
