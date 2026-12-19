@@ -58,7 +58,7 @@ REACTIONS = {
     "too_dark": ("So dark\nLamp\nplease!", "sleepy", "chirp"),
     "lamp": ("Lamp\nplease!\nOuch~", "sleepy", "chirp"),
     "water": ("Drink\nsome\nwater~", "happy", "chirp"),
-    "posture": ("Sit up\nstraight!", "worried", "chirp"),
+    "posture": ("Sit up\nstraight", "worried", "chirp"),
     "stand_up": ("Stretch\ntime!", "curious", "chirp"),
     "table_edge": ("Help!\nEdge!!", "panic", "alert"),
     "pomodoro_break": ("Break\ntime!", "relaxed", "chirp"),
