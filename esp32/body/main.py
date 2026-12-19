@@ -31,6 +31,13 @@ CLIENT_ID = b"D1478289-deskmate-body"
 SEND_EVERY_MS = 5000
 
 # ---------------- hardware ----------------
+# Free the bus first: a device left mid-byte by a reset can hold SDA low until it gets 9 clocks
+scl_pin = Pin(22, Pin.OUT, value=1)
+for _ in range(9):
+    scl_pin.value(0)
+    time.sleep_us(5)
+    scl_pin.value(1)
+    time.sleep_us(5)
 i2c = I2C(0, sda=Pin(21), scl=Pin(22), freq=100_000)
 trig = Pin(23, Pin.OUT, value=0)
 echo = Pin(34, Pin.IN)
@@ -50,7 +57,11 @@ def is_edge(ir):
 
 found = i2c.scan()
 print("I2C devices:", [hex(a) for a in found])
-oled = ssd1306.SSD1306_I2C(128, 64, i2c) if 0x3C in found else None
+try:
+    oled = ssd1306.SSD1306_I2C(128, 64, i2c) if 0x3C in found else None
+except OSError as e:  # loose OLED wire: keep running without the face
+    print("OLED init failed:", e)
+    oled = None
 scd = SCD41(i2c) if 0x62 in found else None
 if scd:
     try:
@@ -122,7 +133,10 @@ def draw_face(name, line=""):
     else:
         o.fill_rect(54, 42, 20, 3, 1)
     o.text(line[:16], 0, 56)
-    o.show()
+    try:
+        o.show()
+    except OSError as e:
+        print("OLED write failed:", e)
 
 
 def on_cmd(topic, msg):
