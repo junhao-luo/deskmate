@@ -8,7 +8,7 @@ import vision  # noqa: E402
 # An upright person: shoulders level at y=0.7, ears at y=0.4 (neck ratio 1.5), mouth at y=0.5
 UPRIGHT = {11: (0.6, 0.7), 12: (0.4, 0.7), 7: (0.57, 0.4), 8: (0.43, 0.4), 0: (0.5, 0.42), 9: (0.48, 0.5), 10: (0.52, 0.5)}
 PERSON_BOX = ("person", (0.2, 0.2, 0.8, 1.0))
-NOBODY = {"present": False, "neck": None, "tilt": None, "drinking": False}
+NOBODY = {"present": False, "neck": None, "tilt": None, "drinking": False, "face": None}
 
 
 def test_observe_measures_neck_tilt_and_presence():
@@ -85,3 +85,17 @@ def test_phone_at_mouth_counts_as_cup():
     assert vision.observe(UPRIGHT, [phone_at_mouth])["drinking"]
     phone_in_hand = ("cell phone", (0.45, 0.85, 0.55, 0.95))  # held low, scrolling
     assert not vision.observe(UPRIGHT, [PERSON_BOX, phone_in_hand])["drinking"]
+
+
+def test_camera_too_close():
+    t = vision.Tracker({"posture_s": 999}, now=0)
+    normal = {"present": True, "neck": None, "tilt": None, "drinking": False, "face": 0.14}
+    for i in range(vision.BASELINE_FRAMES):
+        t.update(normal, i)
+    assert abs(t.face_base - 0.14) < 1e-9
+    near = {**normal, "face": 0.20}  # 43% bigger: leaning in
+    assert t.update(near, 30) == []
+    assert [a["type"] for a in t.update(near, 41)] == ["too_close"]
+    assert t.update(normal, 42) == []  # sat back
+    assert vision.observe(UPRIGHT, [])["face"] - 0.14 < 1e-9
+    assert vision.Tracker({}, 0).too_close({"label": "close"})

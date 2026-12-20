@@ -31,6 +31,8 @@ DRINK_HOLD_S = 1.0      # a cup at the face this long counts as a drink
 BASELINE_FRAMES = 20    # the first 20 frames with a pose set this person's upright neck ratio
 SLOUCH_FACTOR = 0.89    # neck ratio below 89% of the upright baseline = slouching (live: upright 0.92, slouch 0.76-0.81)
 SLOUCH_RATIO = 0.65     # used until the baseline is learned
+CLOSE_FACTOR = 1.3      # face (ear to ear) 30% wider than when sitting normally = leaning in to the screen
+CLOSE_S = 10            # leaning in this long gives the too-close reminder
 TILT_DEG = 10           # shoulder line tilted more than this = leaning to one side
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "vision_model.npz")
 UPPER_BODY = range(17)  # pose landmarks 0-16: face, shoulders, arms, hands
@@ -48,7 +50,8 @@ def calibrate(samples):
         return [s[key] for s in samples if s["label"] == label and s.get(key) is not None]
     up_neck, slouch_neck = vals("upright", "neck"), vals("slouch", "neck")
     up_tilt, lean_tilt = vals("upright", "tilt"), vals("lean", "tilt")
-    out = {"baseline": None, "slouch_factor": SLOUCH_FACTOR, "tilt_deg": TILT_DEG}
+    out = {"baseline": None, "slouch_factor": SLOUCH_FACTOR, "tilt_deg": TILT_DEG,
+           "face_base": statistics.median(vals("upright", "face")) if vals("upright", "face") else None}
     if up_neck:
         out["baseline"] = round(statistics.median(up_neck), 3)
         if slouch_neck:
@@ -134,7 +137,9 @@ def observe(points, objects):
     """
     people = [box for label, box in objects if label == "person"]
     cups = [box for label, box in objects if label in DRINK_OBJECTS]
-    obs = {"present": bool(points) or bool(people), "neck": None, "tilt": None, "drinking": False}
+    obs = {"present": bool(points) or bool(people), "neck": None, "tilt": None, "drinking": False, "face": None}
+    if L_EAR in points and R_EAR in points:
+        obs["face"] = math.dist(points[L_EAR], points[R_EAR])  # grows as the person comes nearer the camera
     # a cup or bottle in the top half of a person box: held at the face
     for x0, y0, x1, y1 in people:
         for c in cups:
@@ -175,6 +180,22 @@ class Tracker:
         self.drink_since = None
         self.necks = []        # neck ratios of the first frames, for the baseline
         self.baseline = calib.get("baseline")  # None: learn it from the first frames
+        self.faces = []        # face widths of the first frames, for the normal sitting distance
+        self.face_base = calib.get("face_base")
+        self.close_since = None
+
+    def too_close(self, obs):
+        """True when the face looks clearly bigger than at the normal sitting distance."""
+        if obs.get("label") == "close":  # the learned model decided
+            return True
+        if obs.get("face") is None:
+            return False
+        if self.face_base is None:
+            self.faces.append(obs["face"])
+            if len(self.faces) >= BASELINE_FRAMES:
+                self.face_base = statistics.median(self.faces)
+            return False
+        return obs["face"] > CLOSE_FACTOR * self.face_base
 
     def bad_posture(self, obs):
         """True when the shoulders tilt or the neck ratio is clearly below this person's upright value."""
@@ -201,6 +222,7 @@ class Tracker:
         self.last_seen = now
         if obs["neck"] is not None or obs["tilt"] is not None:  # posture only judged when the pose is seen
             self.bad_since = (self.bad_since or now) if self.bad_posture(obs) else None
+        self.close_since = (self.close_since or now) if self.too_close(obs) else None
         if obs["drinking"]:
             self.drink_since = self.drink_since or now
             if now - self.drink_since >= DRINK_HOLD_S and self.last_drink < self.drink_since:
@@ -211,6 +233,9 @@ class Tracker:
         if self.bad_since is not None and now - self.bad_since >= self.t["posture_s"]:
             alerts.append({"type": "posture", "value": round(now - self.bad_since),
                            "msg": "Slouching: sit up straight"})
+        if self.close_since is not None and now - self.close_since >= CLOSE_S:
+            alerts.append({"type": "too_close", "value": round(now - self.close_since),
+                           "msg": "Leaning in to the screen (camera): sit back"})
         if now - self.seated_since >= self.t["stand_min"] * 60:
             alerts.append({"type": "stand_up", "value": round((now - self.seated_since) / 60),
                            "msg": f"Seated {(now - self.seated_since) / 60:.0f} min: stand up and stretch"})

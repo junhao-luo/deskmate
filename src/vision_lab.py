@@ -1,7 +1,7 @@
 """Vision lab: record short videos of each action, then teach DeskMate from them.
 
 Open http://localhost:8001
-1. Pick an action (Upright, Slouch, Lean, Drinking) and press Record: the head camera is
+1. Pick an action (Upright, Slouch, Lean, Drinking, Close = leaning in to the screen) and press Record: the head camera is
    saved for 10 s to data/clips/<action>/<time>.mp4. Record a few clips of each, in different ways.
 2. Press Train: every clip is run through the pose and cup models, each frame becomes a list of
    numbers (vision.features), and the frames are saved as a k-nearest-neighbours model
@@ -22,7 +22,7 @@ import vision
 PORT = 8001
 RECORD_S = 10
 TRAIN_EVERY = 2  # use every 2nd video frame when training
-LABELS = ["upright", "slouch", "lean", "drinking"]
+LABELS = ["upright", "slouch", "lean", "drinking", "close"]
 CLIPS = Path(__file__).resolve().parents[1] / "data" / "clips"
 
 lab = {"obs": None, "jpeg": None, "frame": None, "points": {}, "objects": [], "label": None, "until": 0.0, "writer": None,
@@ -201,7 +201,7 @@ h3{margin:14px 0 4px;font-size:15px} small{color:#777}
  </div>
 </div>
 <script>
-const LABELS=["upright","slouch","lean","drinking"]; let act="upright";
+const LABELS=["upright","slouch","lean","drinking","close"]; let act="upright";
 const cap=s=>s[0].toUpperCase()+s.slice(1);
 function acts(){document.getElementById('acts').innerHTML=LABELS.map(l=>`<button class="${l==act?'sel':''}" onclick="act='${l}';acts()">${cap(l)}</button>`).join('');}
 acts();
