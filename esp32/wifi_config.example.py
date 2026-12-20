@@ -13,3 +13,8 @@ BROKER_PASSWORD = None
 # DeskMate message to mqtt.clearsky.idv.tw, which accepts one client ID per student.
 COURSE_BROKER_USER = "your-course-user"
 COURSE_BROKER_PASSWORD = "your-course-password"
+
+# Own Wi-Fi of the body board, used when WIFI_SSID can't be reached (no PC hotspot): the head joins it too
+AP_SSID = "DeskMate"
+AP_PASSWORD = "choose-8-or-more-chars"
+

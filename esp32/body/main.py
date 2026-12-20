@@ -1,20 +1,24 @@
-# DeskMate body node (ESP32-WROOM-32, MicroPython)
-# Publishes all sensor readings as one JSON message every 5 s, and obeys
-# face commands. Needs wifi_config.py, scd41.py and lib/ssd1306.py on the board.
+# DeskMate body node (ESP32-WROOM-32, MicroPython). Runs on its own, on battery, with or without the PC.
+# - Serves its own page on http://<board-ip>/ : live sensors, head camera, wheel test with a joystick.
+# - Joins WIFI_SSID; when that is missing (PC hotspot off) it opens its own "DeskMate" Wi-Fi (192.168.4.1).
+# - When the PC broker is reachable it also sends every reading to it and obeys face/say commands.
+# Needs wifi_config.py, scd41.py, page.html and lib/ssd1306.py on the board. The old version is main_old.py.
 #
 # Wiring follows the soldered perfboard (30-pin board, GPIO27 broken and unused; NEXT_STEPS.md has the full map).
-# Motors: front driver 25/26/4/14/32/33, rear driver 18/19/21/22/23/16; servos pan 15, tilt 5; battery 34.
+# Motors (PWM, IN1, IN2): FL 14/33/32, FR 25/26/4, RL 18/21/19, RR 22/23/16; servos pan 15, tilt 5; battery 34.
 # Sensors: OLED + SCD41 on I2C SDA=13 SCL=17, HC-SR04 TRIG=2 ECHO=36 (VCC 3.3 V, no divider),
 # photoresistor=35, TCRT5000 edge sensor AO=39. GPIO12 stays free (boot strapping pin).
 # The mic and buzzer live on the head board (esp32/head).
+import asyncio
 import framebuf
 import json
+import socket
 import time
 
 import machine
 import network
 import ssl
-from machine import ADC, I2C, Pin
+from machine import ADC, I2C, PWM, Pin
 from umqtt.simple import MQTTClient
 
 import ssd1306
@@ -291,125 +295,309 @@ def draw_say(text):
         print("OLED write failed:", e)
 
 
+# ---------------- wheels ----------------
+# name: (PWM, IN1, IN2) on the two TB6612 drivers. Left side = FL + RL, right side = FR + RR.
+WHEELS = {
+    "FL": (14, 33, 32),
+    "FR": (25, 26, 4),
+    "RL": (18, 21, 19),
+    "RR": (22, 23, 16),
+}
+LEFT, RIGHT = ("FL", "RL"), ("FR", "RR")
+DEADMAN_MS = 600  # no drive command for this long = stop (the page sends one every 150 ms while you hold)
+motors = {}
+for _name, (_pwm, _in1, _in2) in WHEELS.items():
+    motors[_name] = (PWM(Pin(_pwm), freq=1000, duty_u16=0), Pin(_in1, Pin.OUT, value=0), Pin(_in2, Pin.OUT, value=0))
+last_drive = time.ticks_ms()
+edge_guard = False  # when on, forward driving stops while the edge sensor sees no table
+
+
+def set_wheel(name, speed):
+    """speed -100..100 (minus = backwards, 0 = stop)."""
+    pwm, in1, in2 = motors[name]
+    speed = max(-100, min(100, int(speed)))
+    in1.value(1 if speed > 0 else 0)
+    in2.value(1 if speed < 0 else 0)
+    pwm.duty_u16(abs(speed) * 65535 // 100)
+
+
+def stop_all():
+    for name in WHEELS:
+        set_wheel(name, 0)
+
+
+def drive(left, right):
+    """Both left wheels at one speed, both right wheels at another (tank steering)."""
+    global last_drive
+    last_drive = time.ticks_ms()
+    if edge_guard and (left > 0 or right > 0) and reading.get("edge"):
+        left = right = 0  # don't roll towards the edge
+    for n in LEFT:
+        set_wheel(n, left)
+    for n in RIGHT:
+        set_wheel(n, right)
+
+
+stop_all()
+
+
+# ---------------- commands (MQTT) ----------------
 def on_cmd(topic, msg):
-    """Handle {"face":"sleepy"} or {"ir_cal":"table"|"edge"}. Buzzer commands go to the head board."""
+    """Handle {"face":..}, {"say":..}, {"ir_cal":"table"|"edge"}. Buzzer commands go to the head board."""
+    global head_ip
     print("cmd:", msg)
+    if topic == T_HEAD_IP:  # retained head IP from the PC broker
+        head_ip = msg.decode()
+        return
     try:
         cmd = json.loads(msg)
     except ValueError:
         print("bad cmd JSON")
         return
-    if "say" in cmd:  # an alert: cute message first, then the face below
+    asyncio.create_task(show_cmd(cmd))
+    if cmd.get("ir_cal") in ("table", "edge"):  # store the current IR level as the table or edge reference
+        calibrate_ir(cmd["ir_cal"])
+
+
+async def show_cmd(cmd):
+    if "say" in cmd:  # an alert: cute message first, then the face
         draw_say(cmd["say"])
-        time.sleep(3)
+        await asyncio.sleep(3)
     if "face" in cmd:
         draw_face(cmd["face"])
-    if cmd.get("ir_cal") in ("table", "edge"):  # store the current IR level as the table or edge reference
-        level = safe(read_ir)
-        if level is not None:
-            ir_cal[cmd["ir_cal"]] = level
-            with open("ir_cal.json", "w") as f:
-                json.dump(ir_cal, f)
-            print("IR calibration:", ir_cal)
 
 
-# ---------------- network ----------------
+def calibrate_ir(which):
+    level = safe(read_ir)
+    if level is not None:
+        ir_cal[which] = level
+        with open("ir_cal.json", "w") as f:
+            json.dump(ir_cal, f)
+        print("IR calibration:", ir_cal)
+
+
+# ---------------- network: own Wi-Fi when the usual one is missing ----------------
+T_HEAD_IP = b"D1478289/aita/esp32/deskmate/head/ip"
+DISCOVERY_PORT = 4210  # the head sends "deskmate-head" here so the page can show its camera
 wlan = network.WLAN(network.STA_IF)
 wlan.active(True)
+ap = network.WLAN(network.AP_IF)
 client = None
+head_ip = None
+reading = {}
+mode = "starting"
 
 
-def connect():
-    """(Re)connect Wi-Fi and MQTT, waiting 1, 2, 4 ... up to 30 s between tries. Never gives up."""
-    global client
-    delay = 1
-    fails = 0
+def my_ip():
+    return wlan.ifconfig()[0] if wlan.isconnected() else ap.ifconfig()[0]
+
+
+async def wifi_task():
+    """Join WIFI_SSID; if that fails for 20 s, open the DeskMate Wi-Fi and stay on it.
+
+    Retrying WIFI_SSID later would make the radio hop channels and drop the phone that is driving,
+    so the board only tries the usual Wi-Fi again after a restart.
+    """
+    global mode
     while True:
-        try:
-            if not wlan.isconnected():
-                draw_face("sad", "wifi...")
+        if not wlan.isconnected():
+            try:
                 wlan.connect(wifi_config.WIFI_SSID, wifi_config.WIFI_PASSWORD)
-                for _ in range(40):
-                    if wlan.isconnected():
-                        break
-                    time.sleep_ms(250)
-            if wlan.isconnected():
+            except OSError as e:
+                print("Wi-Fi connect error:", e)
+            for _ in range(80):
+                if wlan.isconnected():
+                    break
+                await asyncio.sleep_ms(250)
+        if wlan.isconnected():
+            if mode != "wifi":
                 if network.ipconfig("dns") == "0.0.0.0":  # some phone/PC hotspots hand out no DNS server
                     network.ipconfig(dns="8.8.8.8")
-                print("Wi-Fi OK", wlan.ifconfig()[0])
-                draw_face("sad", "broker...")
-                c = MQTTClient(CLIENT_ID, wifi_config.BROKER_HOST, port=wifi_config.BROKER_PORT, keepalive=15,
-                               user=wifi_config.BROKER_USER, password=wifi_config.BROKER_PASSWORD,
-                               ssl=ssl_ctx if wifi_config.BROKER_PORT == 8883 else False)
-                c.set_last_will(T_STATUS, b"offline", retain=True, qos=1)
-                c.set_callback(on_cmd)
-                c.connect()
-                c.publish(T_STATUS, b"online", retain=True, qos=1)
-                c.subscribe(T_CMD, qos=1)
-                client = c
-                print("MQTT OK, publishing to", T_SENSORS)
-                draw_face("happy", wlan.ifconfig()[0])
-                return
-        except Exception as e:
-            print("connect failed:", e)
-            fails += 1
-            # Wi-Fi can report "connected" while the link is dead (seen 2026-12-19: stuck on "broker...").
-            if fails % 3 == 0:
-                print("dropping Wi-Fi to reconnect it")
-                wlan.disconnect()
-            if fails >= 12:  # about 5 minutes of failures: start clean
-                machine.reset()
-        print("retry in", delay, "s")
-        time.sleep(delay)
-        delay = min(delay * 2, 30)
+                mode = "wifi"
+                print("Wi-Fi OK", my_ip())
+                draw_face("happy", my_ip())
+            await asyncio.sleep(5)
+            continue
+        if not ap.active():
+            wlan.active(False)  # stop scanning for WIFI_SSID
+            ap.active(True)
+            ap.config(essid=wifi_config.AP_SSID, password=wifi_config.AP_PASSWORD,
+                      authmode=network.AUTH_WPA2_PSK)
+            mode = "own Wi-Fi"
+            print("Own Wi-Fi", wifi_config.AP_SSID, "page http://" + ap.ifconfig()[0])
+            draw_face("happy", ap.ifconfig()[0])
+            return
 
 
-# ---------------- main loop ----------------
-draw_face("sleepy", "starting")
-connect()
-co2 = temp = hum = None
-last_scd = time.ticks_ms()
-last_send = time.ticks_ms()
+def mqtt_connect():
+    """One quick try to reach the PC broker; the robot works without it."""
+    global client
+    c = MQTTClient(CLIENT_ID, wifi_config.BROKER_HOST, port=wifi_config.BROKER_PORT, keepalive=15,
+                   user=wifi_config.BROKER_USER, password=wifi_config.BROKER_PASSWORD,
+                   ssl=ssl_ctx if wifi_config.BROKER_PORT == 8883 else False)
+    c.set_last_will(T_STATUS, b"offline", retain=True, qos=1)
+    c.set_callback(on_cmd)
+    try:
+        c.connect(timeout=3)  # newer umqtt: don't freeze the wheels for long if the PC is off
+    except TypeError:
+        c.connect()
+    c.publish(T_STATUS, b"online", retain=True, qos=1)
+    c.subscribe(T_CMD, qos=1)
+    c.subscribe(T_HEAD_IP)
+    client = c
+    print("MQTT OK, publishing to", T_SENSORS)
 
-while True:
-    if scd:
+
+async def mqtt_task():
+    """Send each reading to the PC when it is there; retry the broker every 30 s, never while driving."""
+    global client
+    last_try = -30000
+    while True:
+        await asyncio.sleep_ms(200)
+        if client is None:
+            idle = time.ticks_diff(time.ticks_ms(), last_drive) > 3000
+            if mode == "wifi" and idle and time.ticks_diff(time.ticks_ms(), last_try) > 30000:
+                last_try = time.ticks_ms()
+                try:
+                    mqtt_connect()
+                except Exception as e:
+                    print("broker not reachable:", e)
+                    client = None
+            continue
         try:
-            r = scd.read()
-            if r:
-                co2, temp, hum = r
-                last_scd = time.ticks_ms()
-            elif time.ticks_diff(time.ticks_ms(), last_scd) > 8000:
-                print("SCD41 silent for 8 s (power dip reset?), restarting it")
-                scd.start()
-                co2 = temp = hum = None  # don't keep sending a stale value
-                last_scd = time.ticks_ms()
-        except OSError as e:
-            print("SCD41 read failed:", e)
+            client.check_msg()  # runs on_cmd() if a command arrived
+        except Exception as e:
+            print("MQTT lost:", e)
+            client = None
 
-    if time.ticks_diff(time.ticks_ms(), last_send) >= SEND_EVERY_MS:
-        last_send = time.ticks_ms()
+
+def discovery_socket():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("0.0.0.0", DISCOVERY_PORT))
+    s.setblocking(False)
+    return s
+
+
+async def sensor_task():
+    """Read every sensor once a second, keep it for the page and send it to the PC if connected."""
+    global reading, head_ip, client
+    co2 = temp = hum = None
+    last_scd = time.ticks_ms()
+    udp = discovery_socket()
+    while True:
+        if scd:
+            try:
+                r = scd.read()
+                if r:
+                    co2, temp, hum = r
+                    last_scd = time.ticks_ms()
+                elif time.ticks_diff(time.ticks_ms(), last_scd) > 8000:
+                    print("SCD41 silent for 8 s (power dip reset?), restarting it")
+                    scd.start()
+                    co2 = temp = hum = None  # don't keep sending a stale value
+                    last_scd = time.ticks_ms()
+            except OSError as e:
+                print("SCD41 read failed:", e)
+        try:
+            data, addr = udp.recvfrom(64)
+            if data.startswith(b"deskmate-head"):
+                head_ip = addr[0]
+        except OSError:
+            pass  # nothing received
         ir = safe(read_ir)
         reading = {
-            "co2": co2,
-            "temp": temp,
-            "hum": hum,
+            "co2": co2, "temp": temp, "hum": hum,
             "dist_cm": safe(read_distance_cm),
             "light": safe(read_light),
             "ir": ir,
             "edge": None if ir is None else is_edge(ir),
             "ir_cal": ir_cal,
         }
-        msg = json.dumps(reading)
-        print(msg)
-        try:
-            client.publish(T_SENSORS, msg)
-        except Exception as e:
-            print("publish failed:", e)
-            connect()
+        if client:
+            try:
+                client.publish(T_SENSORS, json.dumps(reading))
+            except Exception as e:
+                print("publish failed:", e)
+                client = None
+        await asyncio.sleep_ms(SEND_EVERY_MS)
 
+
+async def deadman_task():
+    """Stop the wheels when the page stops sending (closed tab, lost Wi-Fi)."""
+    while True:
+        if time.ticks_diff(time.ticks_ms(), last_drive) > DEADMAN_MS:
+            stop_all()
+        await asyncio.sleep_ms(100)
+
+
+# ---------------- web page (works without the PC) ----------------
+def query(request):
+    """b'GET /drive?l=50&r=-20 HTTP/1.1' -> ('/drive', {'l': '50', 'r': '-20'})"""
+    path = request.split(b" ")[1].decode() if b" " in request else "/"
+    path, _, qs = path.partition("?")
+    args = {}
+    for part in qs.split("&"):
+        k, _, v = part.partition("=")
+        if k:
+            args[k] = v
+    return path, args
+
+
+async def handle_http(reader, writer):
+    global edge_guard, last_drive
     try:
-        client.check_msg()  # runs on_cmd() if a command arrived
+        request = await reader.readline()
+        while await reader.readline() not in (b"\r\n", b""):
+            pass  # skip headers
+        path, args = query(request)
+        body, ctype = b'{"ok":true}', b"application/json"
+        if path == "/data":
+            body = json.dumps({"reading": reading, "head_ip": head_ip, "ip": my_ip(), "mode": mode,
+                               "pc": client is not None, "edge_guard": edge_guard,
+                               "battery_raw": safe(battery_adc.read)}).encode()
+        elif path == "/drive":
+            drive(int(args.get("l", 0)), int(args.get("r", 0)))
+        elif path == "/wheel" and args.get("w") in WHEELS:
+            last_drive = time.ticks_ms()
+            set_wheel(args["w"], int(args.get("s", 0)))
+        elif path == "/stop":
+            stop_all()
+        elif path == "/guard":
+            edge_guard = args.get("on") == "1"
+        elif path == "/face" and args.get("f") in FACES:
+            draw_face(args["f"])
+        elif path == "/ir_cal" and args.get("as") in ("table", "edge"):
+            calibrate_ir(args["as"])
+        elif path == "/":
+            body, ctype = open("page.html", "rb").read(), b"text/html; charset=utf-8"
+        else:
+            body = b'{"error":"not found"}'
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
+                     % (ctype, len(body)))
+        writer.write(body)
+        await writer.drain()
     except Exception as e:
-        print("MQTT lost:", e)
-        connect()
-    time.sleep_ms(200)
+        print("http error:", e)
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+battery_adc = ADC(Pin(34), atten=ADC.ATTN_11DB)  # battery through the divider: raw 0-4095
+
+
+async def main():
+    draw_face("sleepy", "starting")
+    asyncio.create_task(wifi_task())
+    asyncio.create_task(sensor_task())
+    asyncio.create_task(mqtt_task())
+    asyncio.create_task(deadman_task())
+    await asyncio.start_server(handle_http, "0.0.0.0", 80)
+    while True:
+        await asyncio.sleep(3600)
+
+
+try:
+    asyncio.run(main())
+finally:
+    stop_all()  # never leave the wheels running after a crash or Ctrl+C

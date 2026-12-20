@@ -3,7 +3,10 @@
 # - Streams the camera as MJPEG on http://<board-ip>/stream (a single JPEG on /snap)
 # - Streams the mic as raw audio on http://<board-ip>/audio (16 kHz, 16-bit, mono, little-endian)
 # - Publishes the INMP441 sound level to .../head/sound every second
-# - Plays buzzer tones on .../head/cmd, and keeps .../head/status online/offline (LWT)
+# - Plays buzzer tones on .../head/cmd (or http://<board-ip>/beep?t=chirp), keeps .../head/status online/offline (LWT)
+# - Runs on its own: joins WIFI_SSID, or the body board's own "DeskMate" Wi-Fi when the PC hotspot is off,
+#   and tells the body its IP (UDP "deskmate-head" to port 4210) so the body's page can show the camera.
+# The old version is main_old.py.
 # Wiring: INMP441 SCK=14 WS=21 SD=47 (L/R to GND, VDD to 3.3 V), passive buzzer + on GPIO 1.
 import array
 import asyncio
@@ -11,6 +14,7 @@ import json
 import time
 
 import micropython
+import socket
 
 import network
 import ssl
@@ -121,48 +125,86 @@ def on_cmd(topic, msg):
 wlan = network.WLAN(network.STA_IF)
 wlan.active(True)
 client = None
+DISCOVERY_PORT = 4210
 
 
-async def connect():
-    """(Re)connect Wi-Fi and MQTT, waiting 1, 2, 4 ... up to 30 s between tries. Never gives up."""
-    global client
-    delay = 1
+async def wifi_task():
+    """Stay on Wi-Fi: try WIFI_SSID, then the body's own DeskMate Wi-Fi, and so on."""
+    nets = [(wifi_config.WIFI_SSID, wifi_config.WIFI_PASSWORD)]
+    if getattr(wifi_config, "AP_SSID", None):
+        nets.append((wifi_config.AP_SSID, wifi_config.AP_PASSWORD))
+    i = 0
     while True:
-        try:
-            if not wlan.isconnected():
-                wlan.connect(wifi_config.WIFI_SSID, wifi_config.WIFI_PASSWORD)
-                for _ in range(40):
-                    if wlan.isconnected():
-                        break
-                    await asyncio.sleep_ms(250)
-            if wlan.isconnected():
-                if network.ipconfig("dns") == "0.0.0.0":  # some phone/PC hotspots hand out no DNS server
-                    network.ipconfig(dns="8.8.8.8")
-                c = MQTTClient(CLIENT_ID, wifi_config.BROKER_HOST, port=wifi_config.BROKER_PORT, keepalive=15,
-                               user=wifi_config.BROKER_USER, password=wifi_config.BROKER_PASSWORD,
-                               ssl=ssl_ctx if wifi_config.BROKER_PORT == 8883 else False)
-                c.set_last_will(T_STATUS, b"offline", retain=True, qos=1)
-                c.set_callback(on_cmd)
-                c.connect()
-                c.publish(T_STATUS, b"online", retain=True, qos=1)
-                c.subscribe(T_CMD, qos=1)
-                c.publish(T_IP, wlan.ifconfig()[0], retain=True, qos=1)  # the dashboard builds the stream URL from it
-                client = c
-                print("MQTT OK. Camera: http://%s/stream" % wlan.ifconfig()[0])
-                return
-        except Exception as e:
-            print("connect failed:", e)
-        print("retry in", delay, "s")
-        await asyncio.sleep(delay)
-        delay = min(delay * 2, 30)
+        if not wlan.isconnected():
+            ssid, pw = nets[i % len(nets)]
+            i += 1
+            print("joining", ssid)
+            try:
+                wlan.connect(ssid, pw)
+            except OSError as e:
+                print("Wi-Fi connect error:", e)
+            for _ in range(60):
+                if wlan.isconnected():
+                    print("Wi-Fi OK", ssid, "camera: http://%s/stream" % wlan.ifconfig()[0])
+                    break
+                await asyncio.sleep_ms(250)
+            else:
+                wlan.disconnect()
+        await asyncio.sleep(3)
+
+
+async def announce_task():
+    """Every 5 s tell the body board where the camera is (broadcast, plus the gateway = body on its own Wi-Fi)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    while True:
+        if wlan.isconnected():
+            ip, mask, gw, _ = wlan.ifconfig()
+            bcast = ".".join(str(int(a) | (255 - int(m))) for a, m in zip(ip.split("."), mask.split(".")))
+            for dest in (bcast, gw):
+                try:
+                    s.sendto(b"deskmate-head", (dest, DISCOVERY_PORT))
+                except OSError:
+                    pass
+        await asyncio.sleep(5)
+
+
+def mqtt_connect():
+    """One quick try to reach the PC broker; the camera and buzzer work without it."""
+    global client
+    if network.ipconfig("dns") == "0.0.0.0":  # some phone/PC hotspots hand out no DNS server
+        network.ipconfig(dns="8.8.8.8")
+    c = MQTTClient(CLIENT_ID, wifi_config.BROKER_HOST, port=wifi_config.BROKER_PORT, keepalive=15,
+                   user=wifi_config.BROKER_USER, password=wifi_config.BROKER_PASSWORD,
+                   ssl=ssl_ctx if wifi_config.BROKER_PORT == 8883 else False)
+    c.set_last_will(T_STATUS, b"offline", retain=True, qos=1)
+    c.set_callback(on_cmd)
+    try:
+        c.connect(timeout=3)  # newer umqtt: don't freeze the camera for long if the PC is off
+    except TypeError:
+        c.connect()
+    c.publish(T_STATUS, b"online", retain=True, qos=1)
+    c.subscribe(T_CMD, qos=1)
+    c.publish(T_IP, wlan.ifconfig()[0], retain=True, qos=1)  # the dashboard builds the stream URL from it
+    client = c
+    print("MQTT OK")
 
 
 async def mqtt_task():
-    """Publish the sound level every second and poll for commands every 100 ms."""
-    global sound_level
-    await connect()
-    last = time.ticks_ms()
+    """When the PC broker is reachable: send the sound level every second and poll for commands."""
+    global sound_level, client
+    last, last_try = time.ticks_ms(), -30000
     while True:
+        await asyncio.sleep_ms(100)
+        if client is None:
+            on_body_wifi = wlan.isconnected() and wlan.config("essid") == getattr(wifi_config, "AP_SSID", None)
+            if wlan.isconnected() and not on_body_wifi and time.ticks_diff(time.ticks_ms(), last_try) > 30000:
+                last_try = time.ticks_ms()
+                try:
+                    mqtt_connect()
+                except Exception as e:
+                    print("broker not reachable:", e)
+                    client = None
+            continue
         try:
             client.check_msg()
             if time.ticks_diff(time.ticks_ms(), last) >= 1000:
@@ -171,8 +213,7 @@ async def mqtt_task():
                 sound_level = 0
         except Exception as e:
             print("MQTT lost:", e)
-            await connect()
-        await asyncio.sleep_ms(100)
+            client = None
 
 
 # ---------------- camera web server ----------------
@@ -182,6 +223,12 @@ async def handle_http(reader, writer):
         request = await reader.readline()
         while await reader.readline() not in (b"\r\n", b""):
             pass  # skip headers
+        if b"/beep" in request:  # e.g. GET /beep?t=chirp from the body's page
+            name = request.split(b"t=")[1].split(b" ")[0].split(b"&")[0].decode() if b"t=" in request else "ok"
+            asyncio.create_task(beep(name))
+            writer.write(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nok")
+            await writer.drain()
+            return
         if b"/audio" in request:
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\r\n")
             await writer.drain()
@@ -216,6 +263,8 @@ async def handle_http(reader, writer):
 
 
 async def main():
+    asyncio.create_task(wifi_task())
+    asyncio.create_task(announce_task())
     asyncio.create_task(mqtt_task())
     asyncio.create_task(audio_task())
     await asyncio.start_server(handle_http, "0.0.0.0", 80)

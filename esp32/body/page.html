@@ -1,0 +1,70 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>DeskMate</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:12px;background:#f6f7f9;color:#222;-webkit-user-select:none;user-select:none}
+h1{font-size:20px;margin:0 0 8px}h2{font-size:16px;margin:14px 0 6px}small{color:#777}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+.card{background:#fff;border-radius:10px;padding:10px;box-shadow:0 1px 3px #0002}
+.l{font-size:12px;color:#666}.v{font-size:22px;font-weight:600}
+.bad{color:#d64545}.ok{color:#2e9e44}
+#cam{width:100%;max-width:480px;border-radius:10px;background:#000;min-height:40px}
+.wheels{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-width:360px}
+.wheel{text-align:center}.wheel b{display:block;margin-bottom:4px}
+button{font-size:18px;padding:10px 14px;margin:2px;border:0;border-radius:8px;background:#3b6fd6;color:#fff;touch-action:none}
+#stop{background:#d64545;width:100%;max-width:360px;font-size:20px}
+#pad{width:240px;height:240px;border-radius:50%;background:#dde3ee;position:relative;touch-action:none;margin:6px 0}
+#knob{width:70px;height:70px;border-radius:50%;background:#3b6fd6;position:absolute;left:85px;top:85px}
+</style></head><body>
+<h1>DeskMate <small id="net"></small></h1>
+<div class="grid" id="grid"></div>
+<h2>Head camera</h2>
+<img id="cam" alt="head camera not found yet"><br><a id="camlink" target="_blank"></a>
+<h2>Drive (joystick)</h2>
+<div id="pad"><div id="knob"></div></div>
+<label>Top speed <input type="range" id="spd" min="20" max="100" value="60"> <span id="spdv">60</span>%</label><br>
+<label><input type="checkbox" id="guard"> Edge guard (no forward driving when the edge sensor sees no table)</label>
+<h2>Test one wheel <small>hold a button</small></h2>
+<div class="wheels" id="wheels"></div>
+<p><button id="stop">STOP</button></p>
+<h2>Edge sensor calibration</h2>
+<button onclick="get('/ir_cal?as=table')">Over the table</button><button onclick="get('/ir_cal?as=edge')">Over the edge</button>
+<script>
+const $=id=>document.getElementById(id), get=u=>fetch(u).catch(()=>{});
+const F=[["co2","CO₂","ppm",0],["temp","Temp","°C",1],["hum","Humidity","%",0],["dist_cm","Distance","cm",1],["light","Light","",0],["ir","IR","",0],["edge","Table","",-1]];
+$('grid').innerHTML=F.map(f=>`<div class="card"><div class="l">${f[1]}</div><div class="v" id="v_${f[0]}">–</div></div>`).join('')+
+ '<div class="card"><div class="l">Battery (raw)</div><div class="v" id="v_bat">–</div></div>';
+async function poll(){try{const d=await (await fetch('/data')).json(), r=d.reading||{};
+ for(const [k,,u,p] of F){const el=$('v_'+k),v=r[k]; if(v===null||v===undefined){el.textContent='–';continue}
+  if(k=='edge'){el.textContent=v?'EDGE!':'on table';el.className='v '+(v?'bad':'ok');continue}
+  el.textContent=Number(v).toFixed(p)+(u?' '+u:'');}
+ $('v_bat').textContent=d.battery_raw??'–';
+ $('net').textContent=`${d.ip} · ${d.mode}${d.pc?' · PC connected':''}`;
+ $('guard').checked=d.edge_guard;
+ if(d.head_ip&&!$('cam').src){const u='http://'+d.head_ip+'/stream';$('cam').src=u;$('camlink').href=u;$('camlink').textContent='Open camera in its own tab';}
+}catch(e){} setTimeout(poll,1000);}
+poll();
+$('spd').oninput=()=>$('spdv').textContent=$('spd').value;
+$('guard').onchange=()=>get('/guard?on='+($('guard').checked?1:0));
+// joystick: up = forward, sideways = turn; sends every 150 ms while held, the robot stops 0.6 s after the last one
+let jx=0,jy=0,held=false,timer=null;
+const pad=$('pad'),knob=$('knob');
+function send(){const s=$('spd').value/100;let l=(jy+jx)*100*s,r=(jy-jx)*100*s;
+ const m=Math.max(1,Math.abs(l)/100,Math.abs(r)/100);get(`/drive?l=${Math.round(l/m)}&r=${Math.round(r/m)}`);}
+function move(e){const b=pad.getBoundingClientRect(),t=e.touches?e.touches[0]:e;
+ let x=(t.clientX-b.left-120)/85,y=(t.clientY-b.top-120)/85;const n=Math.hypot(x,y);if(n>1){x/=n;y/=n}
+ jx=x;jy=-y;knob.style.left=(85+x*85)+'px';knob.style.top=(85+y*85)+'px';}
+function start(e){e.preventDefault();held=true;move(e);send();timer=setInterval(send,150);}
+function end(){if(!held)return;held=false;clearInterval(timer);jx=jy=0;knob.style.left=knob.style.top='85px';get('/stop');}
+pad.addEventListener('pointerdown',e=>{pad.setPointerCapture(e.pointerId);start(e)});
+pad.addEventListener('pointermove',e=>{if(held)move(e)});
+pad.addEventListener('pointerup',end);pad.addEventListener('pointercancel',end);
+// single wheels: hold ▲ or ▼
+const W=[["FL","Front left"],["FR","Front right"],["RL","Rear left"],["RR","Rear right"]];
+$('wheels').innerHTML=W.map(([w,n])=>`<div class="card wheel"><b>${n}</b><button data-w="${w}" data-d="1">▲</button><button data-w="${w}" data-d="-1">▼</button></div>`).join('');
+document.querySelectorAll('#wheels button').forEach(b=>{let t=null;
+ const go=()=>get(`/wheel?w=${b.dataset.w}&s=${b.dataset.d*$('spd').value}`);
+ b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);go();t=setInterval(go,150)});
+ const stop=()=>{clearInterval(t);get('/stop')};b.addEventListener('pointerup',stop);b.addEventListener('pointercancel',stop);});
+$('stop').onclick=()=>get('/stop');
+</script></body></html>
