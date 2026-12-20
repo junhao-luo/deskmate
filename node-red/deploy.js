@@ -9,6 +9,8 @@ const body = {
   id: tab.id,
   label: tab.label,
   info: tab.info,
+  // Where this repo is on this PC (for src/av_sync.py after a recording); not stored in flow.json
+  env: [{ name: 'DESKMATE_DIR', value: path.resolve(__dirname, '..'), type: 'str' }],
   nodes: all.filter((n) => n.z === tab.id),
   configs: all.filter((n) => !n.z && n.type !== 'tab'),
 };
