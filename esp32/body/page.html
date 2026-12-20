@@ -20,8 +20,9 @@ button{font-size:18px;padding:10px 14px;margin:2px;border:0;border-radius:8px;ba
 <div class="grid" id="grid"></div>
 <h2>Head camera</h2>
 <img id="cam" alt="head camera not found yet"><br><a id="camlink" target="_blank"></a>
-<h2>Drive (joystick)</h2>
+<h2>Drive <small>joystick: push up/down to drive, left/right to slide sideways</small></h2>
 <div id="pad"><div id="knob"></div></div>
+<button id="tl">⟲ Turn left</button><button id="tr">Turn right ⟳</button><br>
 <label>Top speed <input type="range" id="spd" min="20" max="100" value="60"> <span id="spdv">60</span>%</label><br>
 <label><input type="checkbox" id="guard"> Edge guard (no forward driving when the edge sensor sees no table)</label>
 <h2>Test one wheel <small>hold a button</small></h2>
@@ -46,25 +47,34 @@ async function poll(){try{const d=await (await fetch('/data')).json(), r=d.readi
 poll();
 $('spd').oninput=()=>$('spdv').textContent=$('spd').value;
 $('guard').onchange=()=>get('/guard?on='+($('guard').checked?1:0));
+// driving goes over one WebSocket (instant); plain web requests are only the fallback
+let ws=null;
+function openWs(){ws=new WebSocket('ws://'+location.host+'/ws');ws.onclose=()=>{ws=null;setTimeout(openWs,1000)};}
+openWs();
+function cmd(text,url){if(ws&&ws.readyState==1)ws.send(text);else get(url);}
 // joystick: up = forward, sideways = turn; sends every 150 ms while held, the robot stops 0.6 s after the last one
 let jx=0,jy=0,held=false,timer=null;
 const pad=$('pad'),knob=$('knob');
-function send(){const s=$('spd').value/100;let l=(jy+jx)*100*s,r=(jy-jx)*100*s;
- const m=Math.max(1,Math.abs(l)/100,Math.abs(r)/100);get(`/drive?l=${Math.round(l/m)}&r=${Math.round(r/m)}`);}
+let turn=0;
+function send(){const s=$('spd').value;const f=Math.round(jy*s),r=Math.round(jx*s),t=Math.round(turn*s);
+ cmd(`m,${f},${r},${t}`,`/move?f=${f}&r=${r}&t=${t}`);}
 function move(e){const b=pad.getBoundingClientRect(),t=e.touches?e.touches[0]:e;
  let x=(t.clientX-b.left-120)/85,y=(t.clientY-b.top-120)/85;const n=Math.hypot(x,y);if(n>1){x/=n;y/=n}
  jx=x;jy=-y;knob.style.left=(85+x*85)+'px';knob.style.top=(85+y*85)+'px';}
-function start(e){e.preventDefault();held=true;move(e);send();timer=setInterval(send,150);}
-function end(){if(!held)return;held=false;clearInterval(timer);jx=jy=0;knob.style.left=knob.style.top='85px';get('/stop');}
+function start(e){e.preventDefault();held=true;move(e);send();clearInterval(timer);timer=setInterval(send,100);}
+function end(){if(!held)return;held=false;clearInterval(timer);jx=jy=0;turn=0;knob.style.left=knob.style.top='85px';cmd('s','/stop');}
 pad.addEventListener('pointerdown',e=>{pad.setPointerCapture(e.pointerId);start(e)});
 pad.addEventListener('pointermove',e=>{if(held)move(e)});
 pad.addEventListener('pointerup',end);pad.addEventListener('pointercancel',end);
+for(const [id,d] of [['tl',-1],['tr',1]]){const b=$(id);
+ b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);turn=d;held=true;send();clearInterval(timer);timer=setInterval(send,100)});
+ b.addEventListener('pointerup',end);b.addEventListener('pointercancel',end);}
 // single wheels: hold ▲ or ▼
 const W=[["FL","Front left"],["FR","Front right"],["RL","Rear left"],["RR","Rear right"]];
 $('wheels').innerHTML=W.map(([w,n])=>`<div class="card wheel"><b>${n}</b><button data-w="${w}" data-d="1">▲</button><button data-w="${w}" data-d="-1">▼</button></div>`).join('');
 document.querySelectorAll('#wheels button').forEach(b=>{let t=null;
- const go=()=>get(`/wheel?w=${b.dataset.w}&s=${b.dataset.d*$('spd').value}`);
- b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);go();t=setInterval(go,150)});
- const stop=()=>{clearInterval(t);get('/stop')};b.addEventListener('pointerup',stop);b.addEventListener('pointercancel',stop);});
-$('stop').onclick=()=>get('/stop');
+ const go=()=>{const s=b.dataset.d*$('spd').value;cmd(`w,${b.dataset.w},${s}`,`/wheel?w=${b.dataset.w}&s=${s}`)};
+ b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);go();t=setInterval(go,100)});
+ const stop=()=>{clearInterval(t);cmd('s','/stop')};b.addEventListener('pointerup',stop);b.addEventListener('pointercancel',stop);});
+$('stop').onclick=()=>cmd('s','/stop');
 </script></body></html>

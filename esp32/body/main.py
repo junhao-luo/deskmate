@@ -10,6 +10,8 @@
 # photoresistor=35, TCRT5000 edge sensor AO=39. GPIO12 stays free (boot strapping pin).
 # The mic and buzzer live on the head board (esp32/head).
 import asyncio
+import binascii
+import hashlib
 import framebuf
 import json
 import socket
@@ -338,6 +340,19 @@ def drive(left, right):
         set_wheel(n, right)
 
 
+def mecanum(forward, right, turn):
+    """Mecanum wheels: forward/back, sideways (strafe) and turning at once, each -100..100."""
+    global last_drive
+    last_drive = time.ticks_ms()
+    if edge_guard and forward > 0 and reading.get("edge"):
+        forward = 0  # don't roll towards the edge
+    speeds = {"FL": forward + right + turn, "FR": forward - right - turn,
+              "RL": forward - right + turn, "RR": forward + right - turn}
+    top = max(100, max(abs(v) for v in speeds.values()))  # scale down instead of clipping, keeps the direction
+    for name, v in speeds.items():
+        set_wheel(name, v * 100 // top)
+
+
 stop_all()
 
 
@@ -543,18 +558,70 @@ def query(request):
     return path, args
 
 
+def ws_command(text):
+    """One joystick message: "m,<forward>,<right>,<turn>" | "d,<left>,<right>" | "w,<wheel>,<speed>" | "s" (stop)."""
+    global last_drive
+    parts = text.split(",")
+    if parts[0] == "m" and len(parts) == 4:
+        mecanum(int(parts[1]), int(parts[2]), int(parts[3]))
+    elif parts[0] == "d" and len(parts) == 3:
+        drive(int(parts[1]), int(parts[2]))
+    elif parts[0] == "w" and len(parts) == 3 and parts[1] in WHEELS:
+        last_drive = time.ticks_ms()
+        set_wheel(parts[1], int(parts[2]))
+    else:
+        stop_all()
+
+
+async def websocket(reader, writer, key):
+    """Keep one connection open for driving: no new web request per joystick move, so no lag."""
+    accept = binascii.b2a_base64(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()).strip()
+    writer.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                 b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+    await writer.drain()
+    try:
+        while True:
+            head = await reader.readexactly(2)
+            opcode, n = head[0] & 0x0F, head[1] & 0x7F
+            if n == 126:
+                ext = await reader.readexactly(2)
+                n = ext[0] << 8 | ext[1]
+            mask = await reader.readexactly(4)  # browser frames are always masked
+            data = bytearray(await reader.readexactly(n))
+            for i in range(n):
+                data[i] ^= mask[i & 3]
+            if opcode == 8:  # close
+                break
+            if opcode == 1:
+                ws_command(data.decode())
+    except Exception as e:
+        print("websocket closed:", e)
+    finally:
+        stop_all()  # page closed or Wi-Fi lost: stop at once
+
+
 async def handle_http(reader, writer):
     global edge_guard, last_drive
     try:
         request = await reader.readline()
-        while await reader.readline() not in (b"\r\n", b""):
-            pass  # skip headers
+        key = None
+        while True:
+            line = await reader.readline()
+            if line in (b"\r\n", b""):
+                break
+            if line.lower().startswith(b"sec-websocket-key:"):
+                key = line.split(b":", 1)[1].strip()
         path, args = query(request)
+        if path == "/ws" and key:
+            await websocket(reader, writer, key)
+            return
         body, ctype = b'{"ok":true}', b"application/json"
         if path == "/data":
             body = json.dumps({"reading": reading, "head_ip": head_ip, "ip": my_ip(), "mode": mode,
                                "pc": client is not None, "edge_guard": edge_guard,
                                "battery_raw": safe(battery_adc.read)}).encode()
+        elif path == "/move":
+            mecanum(int(args.get("f", 0)), int(args.get("r", 0)), int(args.get("t", 0)))
         elif path == "/drive":
             drive(int(args.get("l", 0)), int(args.get("r", 0)))
         elif path == "/wheel" and args.get("w") in WHEELS:
