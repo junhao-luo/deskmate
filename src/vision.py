@@ -4,9 +4,15 @@ Run:  uv run src/vision.py   (the head camera must be online; MediaPipe models a
 
 The rules below are pure functions and a small tracker, so tests/test_vision.py can check them with assert
 and no camera. Only run() needs OpenCV and MediaPipe, and imports them late.
+
+Tuned on the real camera (2026-12-20, head looking up at the user, about 1 frame/s):
+upright neck ratio 0.73-0.98, slouched 0.55-0.69; a sideways lean tilts the shoulders 10-12 degrees.
+The pose model often loses the person when a hand or cup is near the face, so presence and drinking
+also use the object detector's "person" and "cup"/"bottle" boxes.
 """
 import math
 import os
+import statistics
 import time
 
 import mqtt_client
@@ -18,9 +24,11 @@ MOUTH_L, MOUTH_R = 9, 10
 DRINK_OBJECTS = {"cup", "bottle", "wine glass"}
 MODEL_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "deskmate_models")
 ABSENT_S = 120          # not seen this long = the person left, so the sitting timer restarts
-DRINK_HOLD_S = 1.0      # hand at the mouth with a cup this long counts as a drink
-SLOUCH_RATIO = 0.35     # (shoulder y - ear y) / shoulder width; below this the head sank into the shoulders
-TILT_DEG = 12           # shoulder line tilted more than this is bad posture
+DRINK_HOLD_S = 1.0      # a cup at the face this long counts as a drink
+BASELINE_FRAMES = 20    # the first 20 frames with a pose set this person's upright neck ratio
+SLOUCH_FACTOR = 0.82    # neck ratio below 82% of the upright baseline = slouching
+SLOUCH_RATIO = 0.65     # used until the baseline is learned
+TILT_DEG = 10           # shoulder line tilted more than this = leaning to one side
 
 
 def _mid(a, b):
@@ -30,66 +38,94 @@ def _mid(a, b):
 def observe(points, objects):
     """Turn one frame into an observation dict.
 
-    points: {landmark number: (x, y)} in 0..1 image coordinates, {} when nobody is seen.
-    objects: list of (label, (x, y)) detected cups and bottles, centre in 0..1 coordinates.
-    Returns {"present", "bad_posture", "drinking"}.
+    points: {landmark number: (x, y)} from the pose model, 0..1 image coordinates, {} when it saw nobody.
+    objects: list of (label, (x0, y0, x1, y1)) boxes from the object detector, 0..1 image coordinates.
+    Returns {"present", "neck", "tilt", "drinking"}; neck and tilt are None without a pose.
     """
-    if L_SHOULDER not in points or R_SHOULDER not in points:
-        return {"present": False, "bad_posture": False, "drinking": False}
-    ls, rs = points[L_SHOULDER], points[R_SHOULDER]
-    width = math.dist(ls, rs) or 1e-6
-    tilt = abs(math.degrees(math.atan2(rs[1] - ls[1], rs[0] - ls[0])))
-    tilt = min(tilt, 180 - tilt)
-    bad = tilt > TILT_DEG
-    if L_EAR in points and R_EAR in points:
-        neck = (_mid(ls, rs)[1] - _mid(points[L_EAR], points[R_EAR])[1]) / width
-        bad = bad or neck < SLOUCH_RATIO
-    mouth = _mid(points[MOUTH_L], points[MOUTH_R]) if MOUTH_L in points and MOUTH_R in points else points.get(NOSE)
-    drinking = False
-    if mouth:
+    people = [box for label, box in objects if label == "person"]
+    cups = [box for label, box in objects if label in DRINK_OBJECTS]
+    obs = {"present": bool(points) or bool(people), "neck": None, "tilt": None, "drinking": False}
+    # a cup or bottle in the top half of a person box: held at the face
+    for x0, y0, x1, y1 in people:
+        for c in cups:
+            cx, cy = (c[0] + c[2]) / 2, (c[1] + c[3]) / 2
+            if x0 <= cx <= x1 and y0 <= cy <= y0 + (y1 - y0) / 2:
+                obs["drinking"] = True
+    if L_SHOULDER in points and R_SHOULDER in points:
+        ls, rs = points[L_SHOULDER], points[R_SHOULDER]
+        width = math.dist(ls, rs) or 1e-6
+        tilt = abs(math.degrees(math.atan2(rs[1] - ls[1], rs[0] - ls[0])))
+        obs["tilt"] = min(tilt, 180 - tilt)
+        if L_EAR in points and R_EAR in points:
+            obs["neck"] = (_mid(ls, rs)[1] - _mid(points[L_EAR], points[R_EAR])[1]) / width
+        mouth = _mid(points[MOUTH_L], points[MOUTH_R]) if MOUTH_L in points and MOUTH_R in points else points.get(NOSE)
         for wrist in (points.get(L_WRIST), points.get(R_WRIST)):
-            if wrist and math.dist(wrist, mouth) < 0.6 * width:
-                drinking = drinking or any(label in DRINK_OBJECTS and math.dist(pos, wrist) < 0.8 * width
-                                           for label, pos in objects)
-    return {"present": True, "bad_posture": bad, "drinking": drinking}
+            if mouth and wrist and math.dist(wrist, mouth) < 0.6 * width and cups:
+                obs["drinking"] = True
+    return obs
 
 
 class Tracker:
-    """Keeps the timers: last drink, how long seated, how long the posture has been bad."""
+    """Keeps the timers (last drink, time seated, bad posture) and learns the upright neck ratio."""
 
     def __init__(self, thresholds, now):
         self.t = {**rules.DEFAULT_THRESHOLDS, **thresholds}
         self.last_drink = now
+        self.drinks_today = 0
         self.seated_since = None
         self.last_seen = None
         self.bad_since = None
         self.drink_since = None
+        self.necks = []        # neck ratios of the first frames, for the baseline
+        self.baseline = None
+
+    def bad_posture(self, obs):
+        """True when the shoulders tilt or the neck ratio is clearly below this person's upright value."""
+        if obs["tilt"] is not None and obs["tilt"] > TILT_DEG:
+            return True
+        if obs["neck"] is None:
+            return False
+        if self.baseline is None:
+            self.necks.append(obs["neck"])
+            if len(self.necks) >= BASELINE_FRAMES:
+                self.baseline = statistics.median(self.necks)
+            return obs["neck"] < SLOUCH_RATIO
+        return obs["neck"] < SLOUCH_FACTOR * self.baseline
 
     def update(self, obs, now):
         """Feed one observation; return a list of alert dicts (the caller applies the cooldown)."""
         alerts = []
-        if obs["present"]:
-            if self.seated_since is None or now - self.last_seen > ABSENT_S:
-                self.seated_since = now          # came back after a break: new sitting period
-            self.last_seen = now
-            self.bad_since = (self.bad_since or now) if obs["bad_posture"] else None
-            self.drink_since = (self.drink_since or now) if obs["drinking"] else None
-            if self.drink_since is not None and now - self.drink_since >= DRINK_HOLD_S:
+        if not obs["present"]:
+            return alerts
+        if self.seated_since is None or now - self.last_seen > ABSENT_S:
+            self.seated_since = now          # came back after a break: new sitting period
+        self.last_seen = now
+        if obs["neck"] is not None or obs["tilt"] is not None:  # posture only judged when the pose is seen
+            self.bad_since = (self.bad_since or now) if self.bad_posture(obs) else None
+        if obs["drinking"]:
+            self.drink_since = self.drink_since or now
+            if now - self.drink_since >= DRINK_HOLD_S and self.last_drink < self.drink_since:
                 self.last_drink = now
-            if self.bad_since is not None and now - self.bad_since >= self.t["posture_s"]:
-                alerts.append({"type": "posture", "value": round(now - self.bad_since),
-                               "msg": "Slouching: sit up straight"})
-            if now - self.seated_since >= self.t["stand_min"] * 60:
-                alerts.append({"type": "stand_up", "value": round((now - self.seated_since) / 60),
-                               "msg": f"Seated {(now - self.seated_since) / 60:.0f} min: stand up and stretch"})
-            if now - self.last_drink >= self.t["water_min"] * 60:
-                alerts.append({"type": "water", "value": round((now - self.last_drink) / 60),
-                               "msg": f"No drink for {(now - self.last_drink) / 60:.0f} min: drink some water"})
+                self.drinks_today += 1
+        else:
+            self.drink_since = None
+        if self.bad_since is not None and now - self.bad_since >= self.t["posture_s"]:
+            alerts.append({"type": "posture", "value": round(now - self.bad_since),
+                           "msg": "Slouching: sit up straight"})
+        if now - self.seated_since >= self.t["stand_min"] * 60:
+            alerts.append({"type": "stand_up", "value": round((now - self.seated_since) / 60),
+                           "msg": f"Seated {(now - self.seated_since) / 60:.0f} min: stand up and stretch"})
+        if now - self.last_drink >= self.t["water_min"] * 60:
+            alerts.append({"type": "water", "value": round((now - self.last_drink) / 60),
+                           "msg": f"No drink for {(now - self.last_drink) / 60:.0f} min: drink some water"})
         return alerts
 
 
-def run(head_ip, client, thresholds):
-    """Read the camera stream about twice a second and send reminders (Ctrl+C to stop)."""
+def run(head_ip, client, thresholds, on_obs=None):
+    """Read the camera stream about once a second and send reminders (Ctrl+C to stop).
+
+    on_obs, if given, is called with (obs, tracker) after every frame, e.g. to show it on a page.
+    """
     import cv2
     import mediapipe as mp
     from mediapipe.tasks.python import BaseOptions, vision
@@ -97,10 +133,11 @@ def run(head_ip, client, thresholds):
     pose = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=os.path.join(MODEL_DIR, "pose_landmarker_lite.task"))))
     det = vision.ObjectDetector.create_from_options(vision.ObjectDetectorOptions(
-        base_options=BaseOptions(model_asset_path=os.path.join(MODEL_DIR, "efficientdet_lite0.tflite")),
+        base_options=BaseOptions(model_asset_path=os.path.join(MODEL_DIR, "efficientdet_lite2.tflite")),
         score_threshold=0.3))
     tracker, last_sent = Tracker(thresholds, time.time()), {}
-    cap = cv2.VideoCapture(f"http://{head_ip}/stream")
+    url = f"http://{head_ip}/stream"
+    cap = cv2.VideoCapture(url)
     last = 0.0
     while True:
         ok, frame = cap.read()
@@ -108,20 +145,27 @@ def run(head_ip, client, thresholds):
             print("stream lost, retrying in 3 s")
             cap.release()
             time.sleep(3)
-            cap = cv2.VideoCapture(f"http://{head_ip}/stream")
+            cap = cv2.VideoCapture(url)
             continue
-        if time.time() - last < 0.5:      # skip frames: about 2 per second is enough
+        if time.time() - last < 0.5:      # skip frames: the models need about 0.5-1 s per frame anyway
             continue
         last = time.time()
+        h, w = frame.shape[:2]
         img = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
         res = pose.detect(img)
         points = {i: (p.x, p.y) for i, p in enumerate(res.pose_landmarks[0])} if res.pose_landmarks else {}
-        objects = [(d.categories[0].category_name, ((d.bounding_box.origin_x + d.bounding_box.width / 2) / frame.shape[1],
-                                                    (d.bounding_box.origin_y + d.bounding_box.height / 2) / frame.shape[0]))
-                   for d in det.detect(img).detections]
-        for alert in rules.due_alerts(tracker.update(observe(points, objects), time.time()), last_sent):
+        objects = []
+        for d in det.detect(img).detections:
+            b = d.bounding_box
+            objects.append((d.categories[0].category_name,
+                            (b.origin_x / w, b.origin_y / h, (b.origin_x + b.width) / w, (b.origin_y + b.height) / h)))
+        obs = observe(points, objects)
+        if on_obs:
+            on_obs(obs, tracker)
+        for alert in rules.due_alerts(tracker.update(obs, time.time()), last_sent):
             print(f"[vision] {alert['msg']}")
-            mqtt_client.react(client, alert)
+            if client:
+                mqtt_client.react(client, alert)
 
 
 def get_head_ip(timeout=10):
@@ -133,7 +177,10 @@ def get_head_ip(timeout=10):
     c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     c.on_connect = lambda cl, u, f, rc, p: cl.subscribe(mqtt_client.ROOT + "head/ip")
     c.on_message = lambda cl, u, m: got.append(m.payload.decode())
-    c.connect(mqtt_client.BROKER, mqtt_client.PORT)
+    try:
+        c.connect(mqtt_client.BROKER, mqtt_client.PORT)
+    except OSError:
+        return None
     c.loop_start()
     end = time.time() + timeout
     while not got and time.time() < end:
@@ -151,7 +198,16 @@ if __name__ == "__main__":
     if not mqtt_client.connect_with_backoff(cli):
         raise SystemExit("Broker not reachable")
     cli.loop_start()
+
+    def show(obs, tracker):
+        neck = "-" if obs["neck"] is None else f"{obs['neck']:.2f}"
+        tilt = "-" if obs["tilt"] is None else f"{obs['tilt']:.0f}°"
+        base = "learning" if tracker.baseline is None else f"{tracker.baseline:.2f}"
+        print(f"present={obs['present']!s:5} neck={neck:5} (upright {base}) tilt={tilt:4} "
+              f"drinking={obs['drinking']!s:5} drinks today={tracker.drinks_today}")
+
+    print(f"Watching http://{ip}/stream (Ctrl+C to stop)")
     try:
-        run(ip, cli, storage.load_thresholds())
+        run(ip, cli, storage.load_thresholds(), on_obs=show)
     except KeyboardInterrupt:
         print("stopped")
