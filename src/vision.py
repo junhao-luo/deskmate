@@ -30,6 +30,8 @@ BASELINE_FRAMES = 20    # the first 20 frames with a pose set this person's upri
 SLOUCH_FACTOR = 0.89    # neck ratio below 89% of the upright baseline = slouching (live: upright 0.92, slouch 0.76-0.81)
 SLOUCH_RATIO = 0.65     # used until the baseline is learned
 TILT_DEG = 10           # shoulder line tilted more than this = leaning to one side
+MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "vision_model.npz")
+UPPER_BODY = range(17)  # pose landmarks 0-16: face, shoulders, arms, hands
 CALIB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "vision_calib.json")
 
 
@@ -53,6 +55,59 @@ def calibrate(samples):
     if up_tilt and lean_tilt:
         out["tilt_deg"] = round((max(up_tilt) + statistics.median(lean_tilt)) / 2, 1)
     return out
+
+
+def features(points, objects):
+    """One frame as a list of numbers for the learned model, or None without both shoulders.
+
+    Upper-body landmarks are measured from the middle of the shoulders and divided by the
+    shoulder width, so the numbers don't change when the person sits nearer or further away.
+    Two extra numbers: is a cup held at the face (0/1), and how near the closest wrist is to the mouth.
+    """
+    if L_SHOULDER not in points or R_SHOULDER not in points:
+        return None
+    cx, cy = _mid(points[L_SHOULDER], points[R_SHOULDER])
+    width = math.dist(points[L_SHOULDER], points[R_SHOULDER]) or 1e-6
+    out = []
+    for i in UPPER_BODY:
+        x, y = points.get(i, (cx, cy))
+        out += [(x - cx) / width, (y - cy) / width]
+    mouth = _mid(points[MOUTH_L], points[MOUTH_R]) if MOUTH_L in points and MOUTH_R in points else (cx, cy)
+    wrists = [math.dist(points[w], mouth) / width for w in (L_WRIST, R_WRIST) if w in points]
+    out += [float(observe(points, objects)["drinking"]), min(wrists, default=3.0)]
+    return out
+
+
+class PoseModel:
+    """k-nearest-neighbours: a new frame gets the label most of its k closest recorded frames have.
+
+    Plain numpy, no training step beyond storing the frames, so it is easy to explain and to retrain.
+    """
+
+    def __init__(self, X, y, k=5):
+        import numpy as np
+        self.X, self.y, self.k = np.asarray(X, float), list(y), k
+        self.mean, self.std = self.X.mean(axis=0), self.X.std(axis=0) + 1e-6  # scale every number the same
+
+    def predict(self, feats):
+        import numpy as np
+        d = np.linalg.norm((self.X - self.mean) / self.std - (np.asarray(feats, float) - self.mean) / self.std, axis=1)
+        nearest = [self.y[i] for i in np.argsort(d)[:self.k]]
+        return max(set(nearest), key=nearest.count)
+
+    def save(self, path=MODEL_PATH):
+        import numpy as np
+        np.savez(path, X=self.X, y=np.array(self.y), k=self.k)
+
+    @staticmethod
+    def load(path=MODEL_PATH):
+        """The saved model, or None when nothing was trained yet."""
+        import numpy as np
+        try:
+            d = np.load(path)
+        except OSError:
+            return None
+        return PoseModel(d["X"], [str(v) for v in d["y"]], int(d["k"]))
 
 
 def load_calib(path=CALIB_PATH):
@@ -117,6 +172,8 @@ class Tracker:
 
     def bad_posture(self, obs):
         """True when the shoulders tilt or the neck ratio is clearly below this person's upright value."""
+        if obs.get("label"):  # the learned model decided
+            return obs["label"] in ("slouch", "lean")
         if obs["tilt"] is not None and obs["tilt"] > self.tilt_deg:
             return True
         if obs["neck"] is None:
@@ -168,8 +225,12 @@ def load_models():
     return pose, det
 
 
-def analyse(models, frame):
-    """Run both models on one BGR camera frame. Returns (obs, points, objects)."""
+def analyse(models, frame, learned=None):
+    """Run both models on one BGR camera frame. Returns (obs, points, objects).
+
+    With a learned PoseModel, obs also gets "label" (upright / slouch / lean / drinking),
+    and a "drinking" label counts as drinking.
+    """
     import cv2
     import mediapipe as mp
     pose, det = models
@@ -182,7 +243,12 @@ def analyse(models, frame):
         b = d.bounding_box
         objects.append((d.categories[0].category_name,
                         (b.origin_x / w, b.origin_y / h, (b.origin_x + b.width) / w, (b.origin_y + b.height) / h)))
-    return observe(points, objects), points, objects
+    obs = observe(points, objects)
+    feats = features(points, objects) if learned else None
+    if feats is not None:
+        obs["label"] = learned.predict(feats)
+        obs["drinking"] = obs["drinking"] or obs["label"] == "drinking"
+    return obs, points, objects
 
 
 def frames(head_ip, every_s=0.5):
@@ -210,8 +276,10 @@ def run(head_ip, client, thresholds, on_obs=None):
     """
     models = load_models()
     tracker, last_sent = Tracker(thresholds, time.time(), load_calib()), {}
+    learned = PoseModel.load()
+    print("using the learned model" if learned else "no learned model yet: using the fixed rules")
     for frame in frames(head_ip):
-        obs = analyse(models, frame)[0]
+        obs = analyse(models, frame, learned)[0]
         if on_obs:
             on_obs(obs, tracker)
         for alert in rules.due_alerts(tracker.update(obs, time.time()), last_sent):

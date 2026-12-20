@@ -65,3 +65,17 @@ def test_calibrate_puts_limits_halfway():
     assert vision.calibrate([])["baseline"] is None  # nothing recorded: defaults
     t = vision.Tracker({}, 0, c)
     assert t.baseline == 0.9 and t.bad_posture({"neck": 0.75, "tilt": 2}) and not t.bad_posture({"neck": 0.85, "tilt": 2})
+
+def test_features_and_learned_model():
+    assert vision.features({}, []) is None  # no shoulders: frame skipped
+    f = vision.features(UPRIGHT, [])
+    assert len(f) == 2 * 17 + 2 and f[2 * 11] == 0.5  # left shoulder sits half a shoulder-width right of the middle
+    far = {k: (0.5 + (x - 0.5) / 2, 0.5 + (y - 0.5) / 2) for k, (x, y) in UPRIGHT.items()}  # same pose, further away
+    assert all(abs(a - b) < 1e-9 for a, b in zip(vision.features(far, []), f))
+    slouch = {**UPRIGHT, 7: (0.57, 0.6), 8: (0.43, 0.6), 0: (0.5, 0.62)}  # head dropped forward
+    X = [vision.features(UPRIGHT, [])] * 5 + [vision.features(slouch, [])] * 5
+    m = vision.PoseModel(X, ["upright"] * 5 + ["slouch"] * 5)
+    assert m.predict(vision.features({**slouch, 0: (0.5, 0.6)}, [])) == "slouch"
+    t = vision.Tracker({}, 0)
+    assert t.bad_posture({"label": "slouch", "neck": 1.5, "tilt": 0})  # the model's label wins over the rules
+    assert not t.bad_posture({"label": "upright", "neck": 0.1, "tilt": 40})

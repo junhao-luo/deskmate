@@ -1,13 +1,15 @@
-"""Vision recording page: http://localhost:8001
+"""Vision lab: record short videos of each action, then teach DeskMate from them.
 
-Shows the head camera with the pose drawn on it and the live numbers. Press a button
-(Upright, Slouch, Lean, Drinking) and the page records that pose for 10 s.
-"Save calibration" works out the posture limits and writes data/vision_calib.json,
-which vision.py loads on start. Every sample is also kept in data/vision_samples.csv.
+Open http://localhost:8001
+1. Pick an action (Upright, Slouch, Lean, Drinking) and press Record: the head camera is
+   saved for 10 s to data/clips/<action>/<time>.mp4. Record a few clips of each, in different ways.
+2. Press Train: every clip is run through the pose and cup models, each frame becomes a list of
+   numbers (vision.features), and the frames are saved as a k-nearest-neighbours model
+   in data/vision_model.npz. The page shows how often it guesses clips it has not seen.
+3. The live view then shows what the model thinks you are doing. vision.py uses it on start.
 
 Run:  uv run src/vision_lab.py
 """
-import csv
 import json
 import threading
 import time
@@ -19,37 +21,31 @@ import vision
 
 PORT = 8001
 RECORD_S = 10
+TRAIN_EVERY = 2  # use every 2nd video frame when training
 LABELS = ["upright", "slouch", "lean", "drinking"]
-DATA = Path(__file__).resolve().parents[1] / "data"
-SAMPLES_CSV = DATA / "vision_samples.csv"
+CLIPS = Path(__file__).resolve().parents[1] / "data" / "clips"
 
-lab = {"obs": None, "jpeg": None, "label": None, "until": 0.0, "samples": [], "calib": vision.load_calib()}
+lab = {"obs": None, "jpeg": None, "label": None, "until": 0.0, "writer": None,
+       "learned": vision.PoseModel.load(), "train": "", "accuracy": None}
 lock = threading.Lock()
 new_frame = threading.Condition()
+models_lock = threading.Lock()  # the MediaPipe models are shared by the camera and the trainer
 
 
-def summary(samples):
-    """Per label: sample count, median neck and tilt, and how often drinking was seen."""
-    out = {}
-    for label in LABELS:
-        rows = [s for s in samples if s["label"] == label]
-        necks = sorted(s["neck"] for s in rows if s["neck"] is not None)
-        tilts = sorted(s["tilt"] for s in rows if s["tilt"] is not None)
-        out[label] = {"n": len(rows),
-                      "neck": round(necks[len(necks) // 2], 2) if necks else None,
-                      "tilt": round(tilts[len(tilts) // 2], 1) if tilts else None,
-                      "drink_pct": round(100 * sum(s["drinking"] for s in rows) / len(rows)) if rows else None}
-    return out
+def clip_list():
+    """{action: [clip file names]} for every recorded clip."""
+    return {l: sorted(p.name for p in (CLIPS / l).glob("*.mp4")) for l in LABELS}
 
 
-def draw(frame, points, objects):
-    """Draw shoulders, ears and the detector boxes on the frame, and return it as JPEG bytes."""
+def draw(frame, points, objects, label):
+    """Draw shoulders, ears, wrists, detector boxes and the model's guess; return JPEG bytes."""
     import cv2
+    frame = frame.copy()
     h, w = frame.shape[:2]
-    for label, (x0, y0, x1, y1) in objects:
-        colour = (0, 200, 0) if label in vision.DRINK_OBJECTS else (200, 120, 0)
+    for name, (x0, y0, x1, y1) in objects:
+        colour = (0, 200, 0) if name in vision.DRINK_OBJECTS else (200, 120, 0)
         cv2.rectangle(frame, (int(x0 * w), int(y0 * h)), (int(x1 * w), int(y1 * h)), colour, 2)
-        cv2.putText(frame, label, (int(x0 * w) + 4, int(y0 * h) + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, colour, 2)
+        cv2.putText(frame, name, (int(x0 * w) + 4, int(y0 * h) + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, colour, 2)
     px = {k: (int(x * w), int(y * h)) for k, (x, y) in points.items()}
     for a, b in ((vision.L_SHOULDER, vision.R_SHOULDER), (vision.L_EAR, vision.R_EAR)):
         if a in px and b in px:
@@ -57,86 +53,167 @@ def draw(frame, points, objects):
     for k in (vision.NOSE, vision.L_WRIST, vision.R_WRIST):
         if k in px:
             cv2.circle(frame, px[k], 6, (255, 0, 255), -1)
+    if label:
+        cv2.putText(frame, label.upper(), (12, h - 16), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
     return cv2.imencode(".jpg", frame)[1].tobytes()
 
 
-def camera_loop(head_ip):
-    """Analyse frames forever; while a label is being recorded, keep each observation as a sample."""
-    models = vision.load_models()
-    for frame in vision.frames(head_ip, every_s=0.3):
-        obs, points, objects = vision.analyse(models, frame)
-        jpeg = draw(frame, points, objects)
+def camera_loop(head_ip, models):
+    """Read every camera frame: write it to the open clip, and analyse about 3 frames a second."""
+    import cv2
+    url = f"http://{head_ip}/stream"
+    cap, last = cv2.VideoCapture(url), 0.0
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            time.sleep(2)
+            cap = cv2.VideoCapture(url)
+            continue
+        with lock:
+            if isinstance(lab["writer"], str):
+                h, w = frame.shape[:2]
+                lab["writer"] = cv2.VideoWriter(lab["writer"], cv2.VideoWriter_fourcc(*"mp4v"), 10, (w, h))
+            if lab["writer"] is not None:
+                if time.time() < lab["until"]:
+                    lab["writer"].write(frame)
+                else:  # 10 s are over: close the clip
+                    lab["writer"].release()
+                    lab["writer"], lab["label"] = None, None
+            learned = lab["learned"]
+        if time.time() - last < 0.3:
+            continue
+        last = time.time()
+        with models_lock:
+            obs, points, objects = vision.analyse(models, frame, learned)
+        jpeg = draw(frame, points, objects, obs.get("label"))
         with lock:
             lab["obs"], lab["jpeg"] = obs, jpeg
-            if lab["label"] and time.time() < lab["until"]:
-                lab["samples"].append({"time": round(time.time(), 1), "label": lab["label"], **obs})
-            elif lab["label"]:
-                lab["label"] = None  # the 10 s are over
         with new_frame:
             new_frame.notify_all()
 
 
-def save():
-    """Write the calibration json and append the samples to the csv. Returns the calibration."""
+def start_recording(label):
+    """Start a new clip for this action; the camera loop fills it for RECORD_S seconds."""
+    folder = CLIPS / label
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / time.strftime("%Y%m%d-%H%M%S.mp4")
+    with lock:  # the camera loop opens the file on the next frame, at that frame's size
+        lab["label"], lab["until"], lab["writer"] = label, time.time() + RECORD_S, str(path)
+
+
+def clip_features(models, path):
+    """The feature rows of one clip (frames where no shoulders are seen are skipped)."""
+    import cv2
+    cap, rows, n = cv2.VideoCapture(str(path)), [], 0
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        n += 1
+        if n % TRAIN_EVERY:
+            continue
+        with models_lock:
+            _, points, objects = vision.analyse(models, frame)
+        f = vision.features(points, objects)
+        if f is not None:
+            rows.append(f)
+    cap.release()
+    return rows
+
+
+def leave_one_clip_out(per_clip):
+    """Accuracy on unseen clips: train without one clip, guess that clip's frames, repeat for every clip."""
+    right = total = 0
+    for i, (label, rows) in enumerate(per_clip):
+        X = [r for j, (_, rs) in enumerate(per_clip) if j != i for r in rs]
+        y = [l for j, (l, rs) in enumerate(per_clip) if j != i for _ in rs]
+        if not rows or len(set(y)) < 2:
+            continue
+        m = vision.PoseModel(X, y)
+        right += sum(m.predict(r) == label for r in rows)
+        total += len(rows)
+    return round(100 * right / total) if total else None
+
+
+def train(models):
+    """Turn every clip into feature rows, save the model and work out its accuracy."""
+    per_clip = []
+    clips = [(l, CLIPS / l / name) for l, names in clip_list().items() for name in names]
+    for i, (label, path) in enumerate(clips, 1):
+        with lock:
+            lab["train"] = f"Reading clip {i} of {len(clips)}…"
+        per_clip.append((label, clip_features(models, path)))
+    X = [r for _, rows in per_clip for r in rows]
+    y = [l for l, rows in per_clip for _ in rows]
+    if len(set(y)) < 2:
+        with lock:
+            lab["train"] = "Record clips of at least two actions first."
+        return
     with lock:
-        samples = list(lab["samples"])
-    calib = vision.calibrate(samples)
-    DATA.mkdir(exist_ok=True)
-    Path(vision.CALIB_PATH).write_text(json.dumps(calib, indent=2), encoding="utf-8")
-    new_file = not SAMPLES_CSV.exists()
-    with open(SAMPLES_CSV, "a", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["time", "label", "present", "neck", "tilt", "drinking"])
-        if new_file:
-            w.writeheader()
-        w.writerows(samples)
+        lab["train"] = "Checking accuracy…"
+    acc = leave_one_clip_out(per_clip)
+    model = vision.PoseModel(X, y)
+    model.save()
     with lock:
-        lab["calib"] = calib
-    return calib
+        lab["learned"], lab["accuracy"] = model, acc
+        lab["train"] = f"Trained on {len(X)} frames from {len(clips)} clips."
 
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>DeskMate vision lab</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:20px;background:#f6f7f9;color:#222}
-.row{display:flex;gap:20px;flex-wrap:wrap} img{width:560px;max-width:100%;border-radius:10px;background:#000}
-.card{background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 3px #0002;min-width:300px}
-button{font-size:16px;padding:10px 14px;margin:4px;border:0;border-radius:8px;background:#3b6fd6;color:#fff;cursor:pointer}
-button:disabled{background:#aaa} #save{background:#2e9e44} table{border-collapse:collapse;margin-top:8px}
-td,th{padding:4px 10px;text-align:right;border-bottom:1px solid #eee} th:first-child,td:first-child{text-align:left}
-.big{font-size:22px;font-weight:600} #rec{color:#d64545;font-weight:600;height:24px}
+.row{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start} img{width:600px;max-width:100%;border-radius:10px;background:#000}
+.card{background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 3px #0002;min-width:320px;max-width:440px}
+button{font-size:15px;padding:9px 13px;margin:3px;border:0;border-radius:8px;background:#3b6fd6;color:#fff;cursor:pointer}
+button:disabled{background:#bbb;cursor:default} .sel{outline:3px solid #f2a900}
+#recbtn{background:#d64545} #trainbtn{background:#2e9e44} .del{background:none;color:#d64545;padding:0 6px;font-size:14px}
+.big{font-size:22px;font-weight:600} #rec{color:#d64545;font-weight:600;min-height:22px} ul{margin:4px 0 10px;padding-left:18px}
+h3{margin:14px 0 4px;font-size:15px} small{color:#777}
 </style></head><body>
 <h2>DeskMate vision lab</h2>
 <div class="row">
  <img src="/video" alt="head camera">
  <div class="card">
-  <div>Live: <span class="big" id="live">waiting for camera…</span></div>
+  <div>Model sees: <span class="big" id="guess">–</span></div>
+  <div><small id="live"></small></div>
+  <h3>1. Record</h3>
+  <div id="acts"></div>
+  <button id="recbtn" onclick="rec()">● Record 10 s</button>
   <div id="rec"></div>
-  <p>Hold each pose, then press its button. It records for 10 s.</p>
-  <div id="buttons"></div>
-  <table id="sum"></table>
-  <p><button id="save" onclick="save()">Save calibration</button> <button onclick="clearAll()" style="background:#888">Clear samples</button></p>
-  <div id="calib"></div>
+  <small>Record 3 or more clips per action. Move a little within each clip and vary it between clips.</small>
+  <h3>2. Train</h3>
+  <button id="trainbtn" onclick="train()">Train</button> <span id="train"></span>
+  <h3>Clips</h3>
+  <div id="clips"></div>
  </div>
 </div>
 <script>
-const LABELS=["upright","slouch","lean","drinking"];
-document.getElementById('buttons').innerHTML=LABELS.map(l=>`<button onclick="rec('${l}')">${l[0].toUpperCase()+l.slice(1)}</button>`).join('');
+const LABELS=["upright","slouch","lean","drinking"]; let act="upright";
+const cap=s=>s[0].toUpperCase()+s.slice(1);
+function acts(){document.getElementById('acts').innerHTML=LABELS.map(l=>`<button class="${l==act?'sel':''}" onclick="act='${l}';acts()">${cap(l)}</button>`).join('');}
+acts();
+const post=(u)=>fetch(u,{method:'POST'});
+async function rec(){await post('/record?label='+act);}
+async function train(){await post('/train');}
+async function del(l,n){if(confirm('Delete clip '+n+'?'))await post('/delete?label='+l+'&name='+encodeURIComponent(n));}
 const f=(v,d)=>v===null||v===undefined?'–':Number(v).toFixed(d);
-async function rec(l){await fetch('/record?label='+l,{method:'POST'});}
-async function save(){const r=await (await fetch('/save',{method:'POST'})).json(); show(r);}
-async function clearAll(){if(confirm('Delete the samples recorded in this session?'))await fetch('/clear',{method:'POST'});}
-function show(c){document.getElementById('calib').innerHTML=c&&c.slouch_factor?`Saved: upright neck <b>${f(c.baseline,2)}</b>, slouch below <b>${Math.round(c.slouch_factor*100)}%</b> of it, lean above <b>${f(c.tilt_deg,1)}°</b>. vision.py uses this next time it starts.`:'';}
 async function tick(){try{const s=await (await fetch('/state')).json(); const o=s.obs;
- document.getElementById('live').textContent=o?(o.present?`neck ${f(o.neck,2)} · tilt ${f(o.tilt,0)}° · ${o.drinking?'DRINKING':'not drinking'}`:'nobody seen'):'waiting for camera…';
+ document.getElementById('guess').textContent=!o?'waiting for camera…':!o.present?'nobody':(o.label?cap(o.label):'(not trained yet)');
+ document.getElementById('live').textContent=o&&o.present?`neck ${f(o.neck,2)} · tilt ${f(o.tilt,0)}° · cup at face: ${o.drinking?'yes':'no'}`:'';
  document.getElementById('rec').textContent=s.label?`● Recording "${s.label}": ${s.left} s left`:'';
- document.querySelectorAll('#buttons button').forEach(b=>b.disabled=!!s.label);
- document.getElementById('sum').innerHTML='<tr><th>Pose</th><th>Samples</th><th>Neck</th><th>Tilt</th><th>Drink seen</th></tr>'+
-  LABELS.map(l=>{const r=s.summary[l];return `<tr><td>${l}</td><td>${r.n}</td><td>${f(r.neck,2)}</td><td>${f(r.tilt,1)}</td><td>${r.drink_pct===null?'–':r.drink_pct+'%'}</td></tr>`}).join('');
- show(s.calib);}catch(e){} setTimeout(tick,500);}
+ document.getElementById('recbtn').disabled=!!s.label||s.training;
+ document.getElementById('trainbtn').disabled=s.training||!!s.label;
+ document.getElementById('train').textContent=s.train+(s.accuracy!==null?` Guesses unseen clips right ${s.accuracy}% of the time.`:'');
+ document.getElementById('clips').innerHTML=LABELS.map(l=>`<b>${cap(l)}</b> (${s.clips[l].length})<ul>`+
+   s.clips[l].map(n=>`<li><a href="/clip/${l}/${n}" target="_blank">${n}</a><button class="del" onclick="del('${l}','${n}')">✕</button></li>`).join('')+'</ul>').join('');
+}catch(e){} setTimeout(tick,500);}
 tick();
 </script></body></html>"""
 
 
 class Handler(BaseHTTPRequestHandler):
+    trainer = None  # the training thread, while it runs
+
     def log_message(self, *args):
         pass
 
@@ -148,13 +225,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def clip_path(self, label, name):
+        """The clip's path, only if it is a real clip inside data/clips (no ../ tricks)."""
+        p = (CLIPS / label / name).resolve()
+        return p if label in LABELS and p.parent == (CLIPS / label).resolve() and p.suffix == ".mp4" and p.exists() else None
+
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/state":
+            training = Handler.trainer is not None and Handler.trainer.is_alive()
             with lock:
                 state = {"obs": lab["obs"], "label": lab["label"], "left": max(0, round(lab["until"] - time.time())),
-                         "summary": summary(lab["samples"]), "calib": lab["calib"]}
+                         "clips": clip_list(), "train": lab["train"], "accuracy": lab["accuracy"], "training": training}
             return self.reply(json.dumps(state))
+        if path.startswith("/clip/"):
+            parts = path.split("/")
+            p = self.clip_path(parts[2], parts[3]) if len(parts) == 4 else None
+            return self.reply(p.read_bytes(), "video/mp4") if p else self.send_error(404)
         if path == "/video":  # MJPEG: one JPEG part per analysed frame
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
@@ -174,27 +261,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
-        if url.path == "/record":
-            label = parse_qs(url.query).get("label", [""])[0]
-            if label not in LABELS:  # only the four known poses
-                return self.reply(json.dumps({"error": "unknown label"}))
-            with lock:
-                lab["label"], lab["until"] = label, time.time() + RECORD_S
-            return self.reply(json.dumps({"ok": True}))
-        if url.path == "/save":
-            return self.reply(json.dumps(save()))
-        if url.path == "/clear":
-            with lock:
-                lab["samples"] = []
-            return self.reply(json.dumps({"ok": True}))
-        self.send_error(404)
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        busy = Handler.trainer is not None and Handler.trainer.is_alive()
+        if url.path == "/record" and q.get("label") in LABELS and not busy and lab["writer"] is None:
+            start_recording(q["label"])
+        elif url.path == "/train" and not busy:
+            Handler.trainer = threading.Thread(target=train, args=(MODELS,), daemon=True)
+            Handler.trainer.start()
+        elif url.path == "/delete":
+            p = self.clip_path(q.get("label", ""), q.get("name", ""))
+            if p:
+                p.unlink()
+        return self.reply(json.dumps({"ok": True}))
 
 
 if __name__ == "__main__":
     ip = vision.get_head_ip()
     if not ip:
         raise SystemExit("No head camera IP: is the head board online?")
-    threading.Thread(target=camera_loop, args=(ip,), daemon=True).start()
+    MODELS = vision.load_models()
+    threading.Thread(target=camera_loop, args=(ip, MODELS), daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     server.daemon_threads = True
     print(f"Vision lab on http://localhost:{PORT} (camera {ip}, Ctrl+C to stop)")
