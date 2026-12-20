@@ -10,6 +10,7 @@ upright neck ratio 0.73-0.98, slouched 0.55-0.69; a sideways lean tilts the shou
 The pose model often loses the person when a hand or cup is near the face, so presence and drinking
 also use the object detector's "person" and "cup"/"bottle" boxes.
 """
+import json
 import math
 import os
 import statistics
@@ -29,6 +30,38 @@ BASELINE_FRAMES = 20    # the first 20 frames with a pose set this person's upri
 SLOUCH_FACTOR = 0.89    # neck ratio below 89% of the upright baseline = slouching (live: upright 0.92, slouch 0.76-0.81)
 SLOUCH_RATIO = 0.65     # used until the baseline is learned
 TILT_DEG = 10           # shoulder line tilted more than this = leaning to one side
+CALIB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "vision_calib.json")
+
+
+def calibrate(samples):
+    """Work out posture limits from labelled samples (dicts with "label", "neck", "tilt").
+
+    Returns {"baseline", "slouch_factor", "tilt_deg"}: each limit sits halfway between the
+    upright values and the slouch / lean values, so both sides have the same margin.
+    Missing labels keep the defaults.
+    """
+    def vals(label, key):
+        return [s[key] for s in samples if s["label"] == label and s.get(key) is not None]
+    up_neck, slouch_neck = vals("upright", "neck"), vals("slouch", "neck")
+    up_tilt, lean_tilt = vals("upright", "tilt"), vals("lean", "tilt")
+    out = {"baseline": None, "slouch_factor": SLOUCH_FACTOR, "tilt_deg": TILT_DEG}
+    if up_neck:
+        out["baseline"] = round(statistics.median(up_neck), 3)
+        if slouch_neck:
+            limit = (out["baseline"] + statistics.median(slouch_neck)) / 2
+            out["slouch_factor"] = round(limit / out["baseline"], 3)
+    if up_tilt and lean_tilt:
+        out["tilt_deg"] = round((max(up_tilt) + statistics.median(lean_tilt)) / 2, 1)
+    return out
+
+
+def load_calib(path=CALIB_PATH):
+    """The saved calibration from the recording page, or {} when there is none."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
 def _mid(a, b):
@@ -68,8 +101,11 @@ def observe(points, objects):
 class Tracker:
     """Keeps the timers (last drink, time seated, bad posture) and learns the upright neck ratio."""
 
-    def __init__(self, thresholds, now):
+    def __init__(self, thresholds, now, calib=None):
         self.t = {**rules.DEFAULT_THRESHOLDS, **thresholds}
+        calib = calib or {}
+        self.slouch_factor = calib.get("slouch_factor", SLOUCH_FACTOR)
+        self.tilt_deg = calib.get("tilt_deg", TILT_DEG)
         self.last_drink = now
         self.drinks_today = 0
         self.seated_since = None
@@ -77,11 +113,11 @@ class Tracker:
         self.bad_since = None
         self.drink_since = None
         self.necks = []        # neck ratios of the first frames, for the baseline
-        self.baseline = None
+        self.baseline = calib.get("baseline")  # None: learn it from the first frames
 
     def bad_posture(self, obs):
         """True when the shoulders tilt or the neck ratio is clearly below this person's upright value."""
-        if obs["tilt"] is not None and obs["tilt"] > TILT_DEG:
+        if obs["tilt"] is not None and obs["tilt"] > self.tilt_deg:
             return True
         if obs["neck"] is None:
             return False
@@ -90,7 +126,7 @@ class Tracker:
             if len(self.necks) >= BASELINE_FRAMES:
                 self.baseline = statistics.median(self.necks)
             return obs["neck"] < SLOUCH_RATIO
-        return obs["neck"] < SLOUCH_FACTOR * self.baseline
+        return obs["neck"] < self.slouch_factor * self.baseline
 
     def update(self, obs, now):
         """Feed one observation; return a list of alert dicts (the caller applies the cooldown)."""
@@ -121,24 +157,39 @@ class Tracker:
         return alerts
 
 
-def run(head_ip, client, thresholds, on_obs=None):
-    """Read the camera stream about once a second and send reminders (Ctrl+C to stop).
-
-    on_obs, if given, is called with (obs, tracker) after every frame, e.g. to show it on a page.
-    """
-    import cv2
-    import mediapipe as mp
+def load_models():
+    """Load the MediaPipe pose and object models (needs opencv-python and mediapipe)."""
     from mediapipe.tasks.python import BaseOptions, vision
-
     pose = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=os.path.join(MODEL_DIR, "pose_landmarker_lite.task"))))
     det = vision.ObjectDetector.create_from_options(vision.ObjectDetectorOptions(
         base_options=BaseOptions(model_asset_path=os.path.join(MODEL_DIR, "efficientdet_lite2.tflite")),
         score_threshold=0.3))
-    tracker, last_sent = Tracker(thresholds, time.time()), {}
+    return pose, det
+
+
+def analyse(models, frame):
+    """Run both models on one BGR camera frame. Returns (obs, points, objects)."""
+    import cv2
+    import mediapipe as mp
+    pose, det = models
+    h, w = frame.shape[:2]
+    img = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    res = pose.detect(img)
+    points = {i: (p.x, p.y) for i, p in enumerate(res.pose_landmarks[0])} if res.pose_landmarks else {}
+    objects = []
+    for d in det.detect(img).detections:
+        b = d.bounding_box
+        objects.append((d.categories[0].category_name,
+                        (b.origin_x / w, b.origin_y / h, (b.origin_x + b.width) / w, (b.origin_y + b.height) / h)))
+    return observe(points, objects), points, objects
+
+
+def frames(head_ip, every_s=0.5):
+    """Yield camera frames from the head stream, at most one per every_s seconds; reconnects when lost."""
+    import cv2
     url = f"http://{head_ip}/stream"
-    cap = cv2.VideoCapture(url)
-    last = 0.0
+    cap, last = cv2.VideoCapture(url), 0.0
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -147,19 +198,20 @@ def run(head_ip, client, thresholds, on_obs=None):
             time.sleep(3)
             cap = cv2.VideoCapture(url)
             continue
-        if time.time() - last < 0.5:      # skip frames: the models need about 0.5-1 s per frame anyway
-            continue
-        last = time.time()
-        h, w = frame.shape[:2]
-        img = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-        res = pose.detect(img)
-        points = {i: (p.x, p.y) for i, p in enumerate(res.pose_landmarks[0])} if res.pose_landmarks else {}
-        objects = []
-        for d in det.detect(img).detections:
-            b = d.bounding_box
-            objects.append((d.categories[0].category_name,
-                            (b.origin_x / w, b.origin_y / h, (b.origin_x + b.width) / w, (b.origin_y + b.height) / h)))
-        obs = observe(points, objects)
+        if time.time() - last >= every_s:  # skip frames: the models need about 0.5-1 s per frame anyway
+            last = time.time()
+            yield frame
+
+
+def run(head_ip, client, thresholds, on_obs=None):
+    """Read the camera stream about once a second and send reminders (Ctrl+C to stop).
+
+    on_obs, if given, is called with (obs, tracker) after every frame, e.g. to show it on a page.
+    """
+    models = load_models()
+    tracker, last_sent = Tracker(thresholds, time.time(), load_calib()), {}
+    for frame in frames(head_ip):
+        obs = analyse(models, frame)[0]
         if on_obs:
             on_obs(obs, tracker)
         for alert in rules.due_alerts(tracker.update(obs, time.time()), last_sent):

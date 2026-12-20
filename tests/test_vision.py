@@ -54,3 +54,14 @@ def test_tracker_water_and_stand_timers():
     assert t.update(NOBODY, 200) == []
     t.update(ok, 400)  # back after more than ABSENT_S: a new sitting period starts
     assert t.seated_since == 400
+
+def test_calibrate_puts_limits_halfway():
+    samples = ([{"label": "upright", "neck": 0.9, "tilt": t} for t in (1, 2, 4)]
+               + [{"label": "slouch", "neck": 0.7, "tilt": 2}] * 3
+               + [{"label": "lean", "neck": 0.85, "tilt": 16}] * 3)
+    c = vision.calibrate(samples)
+    assert c["baseline"] == 0.9 and abs(c["slouch_factor"] - 0.889) < 1e-3  # limit 0.8 = 89% of 0.9
+    assert c["tilt_deg"] == 10.0  # halfway between upright max 4 and lean 16
+    assert vision.calibrate([])["baseline"] is None  # nothing recorded: defaults
+    t = vision.Tracker({}, 0, c)
+    assert t.baseline == 0.9 and t.bad_posture({"neck": 0.75, "tilt": 2}) and not t.bad_posture({"neck": 0.85, "tilt": 2})
