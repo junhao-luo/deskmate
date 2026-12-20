@@ -179,59 +179,90 @@ const flow = [
   button('dm_b_rec', 'dm_g_rec', 1, '⏺ Record', 'record', '"start"', 2, 'dm_rec_fn'),
   button('dm_b_stop', 'dm_g_rec', 2, '⏹ Stop', 'record', '"stop"', 2, 'dm_rec_fn'),
   button('dm_b_clap', 'dm_g_rec', 3, '👏 Clap test', 'record', '"clap"', 2, 'dm_rec_fn'),
-  // Spawns ffmpeg itself (not the exec node: on Windows that kills only cmd.exe, and ffmpeg keeps running).
-  // Stop sends "q" so ffmpeg finishes the MP4 properly and it opens in any player.
-  // The picture arrives later than the sound, so the raw file is out of sync. After Stop,
-  // src/av_sync.py shifts it by the delay measured in the last clap test (Clap test = record, clap
-  // in view of the camera, Stop). DESKMATE_DIR is set on the tab by deploy.js.
+  // Sound and picture are captured separately, then joined on Stop. One ffmpeg reading both
+  // streams starved the audio (it stops reading one input while it waits on the other), so the
+  // head dropped samples and the sound cut off. Each capture notes when its first data arrived,
+  // and the join lines up those starts. The picture still arrives later than the sound, so
+  // src/av_sync.py then shifts the joined file by the delay measured in the last clap test
+  // (Clap test = record, clap in view of the camera, Stop). DESKMATE_DIR is set on the tab by deploy.js.
   { id: 'dm_rec_fn', type: 'function', z: TAB, name: 'record with ffmpeg', outputs: 1, ...at(400), wires: [['dm_rec_status']],
-    libs: [{ var: 'cp', module: 'child_process' }],
-    finalize: `const p = context.get('proc'); if (p) p.stdin.write('q');`,  // a redeploy must not orphan ffmpeg
-    func: `const proc = context.get('proc');
+    libs: [{ var: 'cp', module: 'child_process' }, { var: 'http', module: 'http' }, { var: 'fs', module: 'fs' }],
+    finalize: `const r = context.get('rec'); if (r) r.stop();`,  // a redeploy must not orphan ffmpeg
+    func: `let rec = context.get('rec');
 if (msg.payload === 'stop') {
-    if (!proc) return { payload: 'Not recording' };
-    proc.stdin.write('q');
+    if (!rec) return { payload: 'Not recording' };
+    rec.stop();
     return { payload: 'Finishing the file…' };
 }
-if (proc) return { payload: 'Already recording ' + context.get('file') };
+if (rec) return { payload: 'Already recording ' + rec.file };
 const ip = flow.get('head_ip');
 if (!ip) return { payload: 'Head camera not online' };
 const clap = msg.payload === 'clap';
 const t = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '_');
 const base = env.get('USERPROFILE') + '\\\\Videos\\\\DeskMate\\\\deskmate_' + t + (clap ? '_claptest' : '');
-const file = base + '.mp4', raw = base + '_raw.mp4';
-const args = ['-hide_banner', '-loglevel', 'error', '-y',
-    // video gets arrival-time stamps (the frame rate varies); audio is timed by its sample count
+const file = base + '.mp4', raw = base + '_raw.mp4', vtmp = base + '_v.mkv', atmp = base + '_a.pcm';
+const T0 = Date.now() / 1000;
+
+// Picture: frames stamped on arrival, relative to T0 (the frame rate varies).
+const v = cp.spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-copyts',
     '-probesize', '32', '-analyzeduration', '0', '-use_wallclock_as_timestamps', '1', '-f', 'mjpeg', '-i', 'http://' + ip + '/stream',
-    '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', 'http://' + ip + '/audio',
-    '-t', '600',  // 10 min cap
-    '-vf', 'scale=out_range=tv', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-af', 'volume=4',
-    '-movflags', '+faststart', raw];
-const p = cp.spawn('ffmpeg', args, { windowsHide: true });
-let err = '';
-p.stderr.on('data', (d) => { err += d; });
-p.on('error', (e) => node.send({ payload: 'Could not start ffmpeg: ' + e.message }));
-p.on('exit', (code) => {
-    context.set('proc', null);
-    if (code !== 0) return node.send({ payload: 'ffmpeg failed (' + code + '): ' + err.trim().slice(0, 150) });
-    // av_sync.py prints one line: what it measured or saved
-    const dir = env.get('DESKMATE_DIR');
-    const sync = (a, done) => {
-        const q = cp.spawn(dir + '\\\\.venv\\\\Scripts\\\\python.exe', [dir + '\\\\src\\\\av_sync.py', ...a], { windowsHide: true });
-        let out = '';
-        q.stdout.on('data', (d) => { out += d; });
-        q.stderr.on('data', (d) => { out += d; });
-        q.on('error', (e) => done('Sync not run: ' + e.message));
-        q.on('exit', () => done(out.trim().split('\\n').pop()));
-    };
-    const fix = (before) => sync(['fix', raw, file], (line) => node.send({ payload: before ? before + ' · ' + line : line }));
-    if (!dir) return node.send({ payload: 'Saved ' + raw + ' (DESKMATE_DIR not set, so not synced)' });
-    node.send({ payload: clap ? 'Measuring the clap…' : 'Syncing sound and picture…' });
-    if (clap) sync(['calibrate', raw], fix);
-    else fix('');
+    '-t', '600', '-vf', 'setpts=PTS-' + T0 + '/TB,scale=out_range=tv',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', vtmp], { windowsHide: true });
+let verr = '';
+v.stderr.on('data', (d) => { verr += d; });
+v.on('error', (e) => node.send({ payload: 'Could not start ffmpeg: ' + e.message }));
+
+// Sound: raw 16 kHz 16-bit mono PCM straight to a file, read as fast as it comes, so none is dropped.
+// A0 = when its first sample was heard.
+const out = fs.createWriteStream(atmp);
+let A0 = null;
+const req = http.get('http://' + ip + '/audio', (res) => {
+    res.on('data', (d) => { if (A0 === null) A0 = Date.now() / 1000 - d.length / 32000; });
+    res.pipe(out);
 });
-context.set('proc', p);
-context.set('file', file);
+req.on('error', () => {});
+
+let vDone = false, aDone = false, stopping = false;
+const timer = setTimeout(() => rec.stop(), 600e3);  // 10 min cap
+rec = { file, stop() {
+    if (stopping) return; stopping = true; clearTimeout(timer);
+    v.stdin.write('q');
+    req.destroy(); out.end();
+} };
+out.on('finish', () => { aDone = true; join(); });
+v.on('exit', () => { vDone = true; join(); });
+
+// av_sync.py prints one line: what it measured or saved
+const dir = env.get('DESKMATE_DIR');
+function sync(a, done) {
+    const q = cp.spawn(dir + '\\\\.venv\\\\Scripts\\\\python.exe', [dir + '\\\\src\\\\av_sync.py', ...a], { windowsHide: true });
+    let o = '';
+    q.stdout.on('data', (d) => { o += d; });
+    q.stderr.on('data', (d) => { o += d; });
+    q.on('error', (e) => done('Sync not run: ' + e.message));
+    q.on('exit', () => done(o.trim().split('\\n').pop()));
+}
+function join() {
+    if (!vDone || !aDone) return;
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', vtmp];
+    if (A0 !== null) args.push('-itsoffset', String(A0 - T0), '-f', 's16le', '-ar', '16000', '-ac', '1', '-i', atmp,
+        '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-af', 'volume=4');
+    args.push('-c:v', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', raw);
+    const m = cp.spawn('ffmpeg', args, { windowsHide: true });
+    let merr = '';
+    m.stderr.on('data', (d) => { merr += d; });
+    m.on('exit', (code) => {
+        context.set('rec', null);
+        if (code !== 0) return node.send({ payload: 'Join failed (' + code + '): ' + (merr || verr).trim().slice(0, 150) });
+        fs.unlink(vtmp, () => {}); fs.unlink(atmp, () => {});
+        if (!dir) return node.send({ payload: 'Saved ' + raw + ' (DESKMATE_DIR not set, so not synced)' });
+        const fix = (before) => sync(['fix', raw, file], (line) => node.send({ payload: before ? before + ' · ' + line : line }));
+        node.send({ payload: clap ? 'Measuring the clap…' : 'Syncing sound and picture…' });
+        if (clap) sync(['calibrate', raw], fix);
+        else fix('');
+    });
+}
+context.set('rec', rec);
 return { payload: (clap ? 'Clap test: clap where the camera sees your hands, then Stop → ' : 'Recording → ') + file };` },
   { id: 'dm_rec_status', type: 'ui_text', z: TAB, group: 'dm_g_rec', order: 4, width: 6, height: 1, name: 'record status',
     label: '', format: '{{msg.payload}}', layout: 'row-left', ...at(1080), wires: [] },
