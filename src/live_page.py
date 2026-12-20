@@ -8,7 +8,24 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import storage
+
 PORT = 8000
+LIGHT_OK_SHARE = 0.5  # "too dark" starts at half of the light level you said is fine
+
+
+def light_ok(state, lock):
+    """Use the current light reading as "fine": set the too-dark limit to half of it and save it.
+
+    Returns the new limit, or None when there is no light reading yet.
+    """
+    with lock:
+        light = state["latest"].get("light")
+        if not light:
+            return None
+        state["thresholds"]["light_min"] = max(1, round(light * LIGHT_OK_SHARE))
+        storage.save_thresholds(state["thresholds"])
+        return state["thresholds"]["light_min"]
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>DeskMate live</title>
 <style>
@@ -23,6 +40,7 @@ small{color:#888}
 <h1>DeskMate live <small id="age">waiting for data…</small></h1>
 <div class="grid" id="grid"></div>
 <img id="cam" alt="head camera">
+<p><button onclick="lightOk()" style="font-size:15px;padding:8px 12px">My room light is fine now</button> <span id="lightmsg"></span></p>
 <div id="alerts"></div>
 <script>
 const F=[["co2","CO₂","ppm",0],["temp","Temperature","°C",1],["hum","Humidity","%",0],["dist_cm","Distance","cm",1],
@@ -38,6 +56,8 @@ es.onmessage=e=>{const d=JSON.parse(e.data); const r=d.latest||{}; last=Date.now
   el.textContent=(p>=0?Number(v).toFixed(p):v)+(u?' '+u:'');}
  if(d.head_ip&&!document.getElementById('cam').src) document.getElementById('cam').src='http://'+d.head_ip+'/stream';
  document.getElementById('alerts').innerHTML=(d.alerts||[]).map(a=>`<div>${a}</div>`).join('');};
+async function lightOk(){const r=await (await fetch('/light-ok',{method:'POST'})).json();
+ document.getElementById('lightmsg').textContent=r.light_min?`Saved: "too dark" now means light below ${r.light_min}.`:'No light reading yet.';}
 setInterval(()=>{document.getElementById('age').textContent=last?`updated ${((Date.now()-last)/1000).toFixed(0)} s ago`:'waiting for data…'},500);
 </script></body></html>"""
 
@@ -56,6 +76,16 @@ def start(state, lock, changed, port=PORT):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # keep the CLI quiet
             pass
+
+        def do_POST(self):
+            if self.path != "/light-ok":
+                return self.send_error(404)
+            body = json.dumps({"light_min": light_ok(state, lock)}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def do_GET(self):
             if self.path == "/events":
