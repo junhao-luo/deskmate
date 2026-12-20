@@ -25,7 +25,7 @@ TRAIN_EVERY = 2  # use every 2nd video frame when training
 LABELS = ["upright", "slouch", "lean", "drinking"]
 CLIPS = Path(__file__).resolve().parents[1] / "data" / "clips"
 
-lab = {"obs": None, "jpeg": None, "label": None, "until": 0.0, "writer": None,
+lab = {"obs": None, "jpeg": None, "frame": None, "points": {}, "objects": [], "label": None, "until": 0.0, "writer": None,
        "learned": vision.PoseModel.load(), "train": "", "accuracy": None}
 lock = threading.Lock()
 new_frame = threading.Condition()
@@ -58,11 +58,14 @@ def draw(frame, points, objects, label):
     return cv2.imencode(".jpg", frame)[1].tobytes()
 
 
-def camera_loop(head_ip, models):
-    """Read every camera frame: write it to the open clip, and analyse about 3 frames a second."""
+def camera_loop(head_ip):
+    """Read every camera frame: write it to the open clip and show it with the newest AI result drawn on.
+
+    The AI runs in its own thread (ai_loop), so slow models never hold up the video or the clips.
+    """
     import cv2
     url = f"http://{head_ip}/stream"
-    cap, last = cv2.VideoCapture(url), 0.0
+    cap = cv2.VideoCapture(url)
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -79,17 +82,27 @@ def camera_loop(head_ip, models):
                 else:  # 10 s are over: close the clip
                     lab["writer"].release()
                     lab["writer"], lab["label"] = None, None
-            learned = lab["learned"]
-        if time.time() - last < 0.3:
-            continue
-        last = time.time()
-        with models_lock:
-            obs, points, objects = vision.analyse(models, frame, learned)
-        jpeg = draw(frame, points, objects, obs.get("label"))
+            lab["frame"] = frame
+            points, objects, obs = lab["points"], lab["objects"], lab["obs"]
+        jpeg = draw(frame, points, objects, (obs or {}).get("label"))
         with lock:
-            lab["obs"], lab["jpeg"] = obs, jpeg
+            lab["jpeg"] = jpeg
         with new_frame:
             new_frame.notify_all()
+
+
+def ai_loop(models):
+    """Analyse the newest camera frame again and again, as fast as the models allow."""
+    while True:
+        with lock:
+            frame, learned = lab["frame"], lab["learned"]
+        if frame is None:
+            time.sleep(0.2)
+            continue
+        with models_lock:
+            obs, points, objects = vision.analyse(models, frame, learned)
+        with lock:
+            lab["obs"], lab["points"], lab["objects"] = obs, points, objects
 
 
 def start_recording(label):
@@ -280,7 +293,8 @@ if __name__ == "__main__":
     if not ip:
         raise SystemExit("No head camera IP: is the head board online?")
     MODELS = vision.load_models()
-    threading.Thread(target=camera_loop, args=(ip, MODELS), daemon=True).start()
+    threading.Thread(target=camera_loop, args=(ip,), daemon=True).start()
+    threading.Thread(target=ai_loop, args=(MODELS,), daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     server.daemon_threads = True
     print(f"Vision lab on http://localhost:{PORT} (camera {ip}, Ctrl+C to stop)")

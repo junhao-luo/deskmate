@@ -31,7 +31,7 @@ ROOT = b"D1478289/aita/esp32/deskmate/head/"
 T_SOUND, T_STATUS, T_CMD, T_IP = ROOT + b"sound", ROOT + b"status", ROOT + b"cmd", ROOT + b"ip"
 CLIENT_ID = b"D1478289-deskmate-head"
 
-cam = Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.VGA, jpeg_quality=80, fb_count=2)
+cam = Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.VGA, jpeg_quality=70, fb_count=2)
 mic = I2S(0, sck=Pin(14), ws=Pin(21), sd=Pin(47), mode=I2S.RX, bits=32,
           format=I2S.MONO, rate=16000, ibuf=64000)  # 0.5 s of audio, so camera streaming can't make it drop samples
 CHUNK = 512  # samples per read = 32 ms at 16 kHz
@@ -201,8 +201,8 @@ async def handle_http(reader, writer):
                 writer.write(frame)
                 writer.write(b"\r\n")
                 await writer.drain()
-                # max 10 fps per viewer, so Wi-Fi has room left for the audio stream
-                await asyncio.sleep_ms(max(0, 100 - time.ticks_diff(time.ticks_ms(), t0)))
+                # max 20 fps per viewer, so Wi-Fi has room left for the audio stream
+                await asyncio.sleep_ms(max(0, 50 - time.ticks_diff(time.ticks_ms(), t0)))
         else:
             frame = await cam.acapture()
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(frame))
