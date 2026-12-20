@@ -26,7 +26,7 @@ MODEL_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "deskmate_models")
 ABSENT_S = 120          # not seen this long = the person left, so the sitting timer restarts
 DRINK_HOLD_S = 1.0      # a cup at the face this long counts as a drink
 BASELINE_FRAMES = 20    # the first 20 frames with a pose set this person's upright neck ratio
-SLOUCH_FACTOR = 0.82    # neck ratio below 82% of the upright baseline = slouching
+SLOUCH_FACTOR = 0.89    # neck ratio below 89% of the upright baseline = slouching (live: upright 0.92, slouch 0.76-0.81)
 SLOUCH_RATIO = 0.65     # used until the baseline is learned
 TILT_DEG = 10           # shoulder line tilted more than this = leaning to one side
 

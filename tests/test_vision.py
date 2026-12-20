@@ -1,4 +1,4 @@
-﻿"""Tests for src/vision.py rules (no camera needed). Run: uv run pytest tests"""
+"""Tests for src/vision.py rules (no camera needed). Run: uv run pytest tests"""
 import sys
 from pathlib import Path
 
@@ -34,7 +34,7 @@ def test_tracker_learns_baseline_then_flags_slouch():
     for i in range(vision.BASELINE_FRAMES):
         t.update(up, i)
     assert abs(t.baseline - 0.80) < 1e-9
-    assert not t.bad_posture({**up, "neck": 0.70})  # 0.70 is above 82% of 0.80 (0.656)
+    assert not t.bad_posture({**up, "neck": 0.72})  # 0.72 is above 89% of 0.80 (0.712)
     slouch = {**up, "neck": 0.60}
     t.update(slouch, 30)
     assert [a["type"] for a in t.update(slouch, 36)] == ["posture"]
