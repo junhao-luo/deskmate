@@ -31,7 +31,7 @@ time.sleep(2)  # time to press Stop in Thonny before the program grabs the board
 ROOT = b"D1478289/aita/esp32/deskmate/body/"
 T_SENSORS, T_STATUS, T_CMD = ROOT + b"sensors", ROOT + b"status", ROOT + b"cmd"
 CLIENT_ID = b"D1478289-deskmate-body"
-SEND_EVERY_MS = 5000
+SEND_EVERY_MS = 1000  # distance/light/edge every second; the SCD41 itself only updates every 5 s
 
 # ---------------- hardware ----------------
 # Free the bus first: a device left mid-byte by a reset can hold SDA low until it gets 9 clocks

@@ -8,9 +8,11 @@ import threading
 import time
 from datetime import datetime
 
+import live_page
 import mqtt_client
 import rules
 import storage
+import vision
 
 FACES = ["happy", "sad", "worried", "angry", "curious", "silly", "disgusted", "scared", "nervous",
          "relaxed", "shy", "sleepy"]
@@ -22,7 +24,8 @@ THRESHOLD_LABELS = {
     "work_min": "Pomodoro work (min)",
     "break_min": "Pomodoro break (min)",
 }
-HISTORY_MAX = 720  # one hour of readings at one every 5 s
+HISTORY_MAX = 3600  # one hour of readings at one per second
+LOG_EVERY_S = 5     # csv gets one row every 5 s, matching the CO2 sensor
 
 state = {
     "latest": {},        # newest reading (dict)
@@ -33,8 +36,12 @@ state = {
     "last_sent": {},     # alert type -> time sent, for the cooldown
     "thresholds": storage.load_thresholds(),
     "client": None,      # paho client, or None when running offline
+    "last_log": 0.0,     # time of the last csv row
+    "recent_alerts": [], # newest reminder texts, for the live page
+    "head_ip": None,     # head camera IP, for the live page
 }
 lock = threading.Lock()
+changed = threading.Condition()  # wakes the live page when something new arrives
 
 
 # ---------------- background: called by the MQTT thread ----------------
@@ -42,6 +49,7 @@ def handle_alerts(alerts):
     """Print each alert, send it to the dashboard, and make the robot react: buzzer, OLED message, then a face."""
     for a in rules.due_alerts(alerts, state["last_sent"]):
         print(f"\n[{datetime.now():%H:%M:%S}] REMINDER: {a['msg']}")
+        state["recent_alerts"] = (state["recent_alerts"] + [f"{datetime.now():%H:%M:%S} {a['msg']}"])[-5:]
         c = state["client"]
         if c is None:
             continue
@@ -50,6 +58,14 @@ def handle_alerts(alerts):
 
 def on_data(node, kind, data):
     """Handle one MQTT message: keep status and mic level, and log and check each body reading."""
+    try:
+        _on_data(node, kind, data)
+    finally:
+        with changed:
+            changed.notify_all()
+
+
+def _on_data(node, kind, data):
     with lock:
         if kind == "status":
             state["status"][node] = data
@@ -62,7 +78,9 @@ def on_data(node, kind, data):
         reading = {"time": datetime.now().isoformat(timespec="seconds"), **data, "mic": state["mic"]}
         state["latest"] = reading
         state["history"] = (state["history"] + [reading])[-HISTORY_MAX:]
-        storage.append_reading(reading)
+        if time.time() - state["last_log"] >= LOG_EVERY_S:
+            state["last_log"] = time.time()
+            storage.append_reading(reading)
         alerts = rules.check_reading(reading, state["thresholds"])
         state["pomodoro"], p_alert = rules.pomodoro_step(state["pomodoro"], state["thresholds"])
         if p_alert:
@@ -189,6 +207,9 @@ def main():
         client.loop_start()
         state["client"] = client
         print(f"Connected to {mqtt_client.BROKER}; logging to {storage.CSV_PATH}")
+        threading.Thread(target=lambda: state.update(head_ip=vision.get_head_ip()), daemon=True).start()
+    if live_page.start(state, lock, changed):
+        print(f"Live page: http://localhost:{live_page.PORT}")
     try:
         while True:
             print("\nDeskMate")
