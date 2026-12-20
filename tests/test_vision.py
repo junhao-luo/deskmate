@@ -79,3 +79,9 @@ def test_features_and_learned_model():
     t = vision.Tracker({}, 0)
     assert t.bad_posture({"label": "slouch", "neck": 1.5, "tilt": 0})  # the model's label wins over the rules
     assert not t.bad_posture({"label": "upright", "neck": 0.1, "tilt": 40})
+
+def test_phone_at_mouth_counts_as_cup():
+    phone_at_mouth = ("cell phone", (0.45, 0.45, 0.55, 0.55))  # centre (0.5, 0.5) is the mouth
+    assert vision.observe(UPRIGHT, [phone_at_mouth])["drinking"]
+    phone_in_hand = ("cell phone", (0.45, 0.85, 0.55, 0.95))  # held low, scrolling
+    assert not vision.observe(UPRIGHT, [PERSON_BOX, phone_in_hand])["drinking"]

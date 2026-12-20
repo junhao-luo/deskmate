@@ -23,6 +23,8 @@ import rules
 NOSE, L_EAR, R_EAR, L_SHOULDER, R_SHOULDER, L_WRIST, R_WRIST = 0, 7, 8, 11, 12, 15, 16
 MOUTH_L, MOUTH_R = 9, 10
 DRINK_OBJECTS = {"cup", "bottle", "wine glass"}
+# the detector often calls a cup held to the face a "cell phone"; it only counts when right at the mouth
+MOUTH_ONLY_OBJECTS = {"cell phone"}
 MODEL_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "deskmate_models")
 ABSENT_S = 120          # not seen this long = the person left, so the sitting timer restarts
 DRINK_HOLD_S = 1.0      # a cup at the face this long counts as a drink
@@ -147,6 +149,10 @@ def observe(points, objects):
         if L_EAR in points and R_EAR in points:
             obs["neck"] = (_mid(ls, rs)[1] - _mid(points[L_EAR], points[R_EAR])[1]) / width
         mouth = _mid(points[MOUTH_L], points[MOUTH_R]) if MOUTH_L in points and MOUTH_R in points else points.get(NOSE)
+        for label, (x0, y0, x1, y1) in objects:
+            if mouth and label in DRINK_OBJECTS | MOUTH_ONLY_OBJECTS \
+                    and math.dist(((x0 + x1) / 2, (y0 + y1) / 2), mouth) < 0.5 * width:
+                obs["drinking"] = True
         for wrist in (points.get(L_WRIST), points.get(R_WRIST)):
             if mouth and wrist and math.dist(wrist, mouth) < 0.6 * width and cups:
                 obs["drinking"] = True
