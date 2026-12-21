@@ -7,7 +7,10 @@
 # - Runs on its own: joins WIFI_SSID, or the body board's own "DeskMate" Wi-Fi when the PC hotspot is off,
 #   and tells the body its IP (UDP "deskmate-head" to port 4210) so the body's page can show the camera.
 # The old version is main_old.py.
-# Wiring: INMP441 SCK=14 WS=21 SD=47 (L/R to GND, VDD to 3.3 V), passive buzzer + on GPIO 1.
+# - Draws the robot's face on the OLED: MQTT {"face":..,"say":..} or http://<board-ip>/show?face=..&say=..&line=..
+#   (the body board sends its alerts and IP this way)
+# Wiring: INMP441 SCK=14 WS=21 SD=47 (L/R to GND, VDD to 3.3 V), passive buzzer + on GPIO 1,
+# SSD1306 OLED SDA=41 SCL=42 (VCC 3.3 V). Needs face.py and lib/ssd1306.py on the board.
 import array
 import asyncio
 import json
@@ -19,9 +22,10 @@ import socket
 import network
 import ssl
 from acamera import Camera, FrameSize, PixelFormat
-from machine import I2S, PWM, Pin
+from machine import I2S, PWM, Pin, SoftI2C
 from umqtt.simple import MQTTClient
 
+import face
 import wifi_config
 
 # TLS, only used when BROKER_PORT is 8883. shortcut: server certificate is not checked (CERT_NONE), add the CA file to verify it
@@ -45,6 +49,15 @@ pcm_view = memoryview(pcm_buf)
 audio_clients = []  # writers of open /audio requests
 sound_level = 0  # loudest peak-to-peak in the last second, 0-65535
 buzzer = PWM(Pin(1), freq=1000, duty_u16=0)
+
+# OLED on its own software I2C bus, so it never disturbs the camera's bus
+try:
+    import ssd1306
+    _i2c = SoftI2C(sda=Pin(41), scl=Pin(42), freq=400_000)
+    face.init(ssd1306.SSD1306_I2C(128, 64, _i2c) if 0x3C in _i2c.scan() else None)
+except Exception as e:  # loose wire or missing driver: keep the camera running without a face
+    print("OLED not found:", e)
+face.draw_face("sleepy", "starting")
 
 # Onboard RGB LED (WS2812 on GPIO 48) and blue LED (GPIO 2) off, so they don't light up the camera image
 import neopixel
@@ -106,8 +119,30 @@ async def audio_task():
                     audio_clients.remove(w)  # listener went away
 
 
+async def show(face_name=None, say=None, line=""):
+    """Optional cute message for 3 s, then the face (with an optional small text line)."""
+    if say:
+        face.draw_say(say)
+        await asyncio.sleep(3)
+    if face_name:
+        face.draw_face(face_name, line)
+
+
+def unquote(s):
+    """URL text back to normal: '+' is a space, %0A a new line."""
+    s = s.replace("+", " ")
+    parts = s.split("%")
+    out = parts[0]
+    for p in parts[1:]:
+        try:
+            out += chr(int(p[:2], 16)) + p[2:]
+        except ValueError:
+            out += "%" + p
+    return out
+
+
 def on_cmd(topic, msg):
-    """Handle {"buzzer":"alert"} or {"mute":true}."""
+    """Handle {"buzzer":"alert"}, {"mute":true}, {"face":"sleepy"} or {"say":"Drink\nwater~","face":"happy"}."""
     global muted
     print("cmd:", msg)
     try:
@@ -119,6 +154,8 @@ def on_cmd(topic, msg):
         muted = bool(cmd["mute"])
     if "buzzer" in cmd:
         asyncio.create_task(beep(cmd["buzzer"]))
+    if "face" in cmd or "say" in cmd:
+        asyncio.create_task(show(cmd.get("face"), cmd.get("say"), cmd.get("line", "")))
 
 
 # ---------------- network ----------------
@@ -146,6 +183,7 @@ async def wifi_task():
             for _ in range(60):
                 if wlan.isconnected():
                     print("Wi-Fi OK", ssid, "camera: http://%s/stream" % wlan.ifconfig()[0])
+                    face.draw_face("happy", wlan.ifconfig()[0])
                     break
                 await asyncio.sleep_ms(250)
             else:
@@ -223,6 +261,16 @@ async def handle_http(reader, writer):
         request = await reader.readline()
         while await reader.readline() not in (b"\r\n", b""):
             pass  # skip headers
+        if b"/show" in request:  # GET /show?face=happy&say=Drink%0Awater&line=192.168.4.1
+            q = request.split(b" ")[1].decode()
+            args = {}
+            for part in q.partition("?")[2].split("&"):
+                k, _, v = part.partition("=")
+                args[k] = unquote(v)
+            asyncio.create_task(show(args.get("face"), args.get("say"), args.get("line", "")))
+            writer.write(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nok")
+            await writer.drain()
+            return
         if b"/beep" in request:  # e.g. GET /beep?t=chirp from the body's page
             name = request.split(b"t=")[1].split(b" ")[0].split(b"&")[0].decode() if b"t=" in request else "ok"
             asyncio.create_task(beep(name))
