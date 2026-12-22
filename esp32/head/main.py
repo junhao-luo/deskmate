@@ -9,7 +9,7 @@
 # The old version is main_old.py.
 # - Draws the robot's face on the OLED: MQTT {"face":..,"say":..} or http://<board-ip>/show?face=..&say=..&line=..
 #   (the body board sends its alerts and IP this way)
-# Wiring: INMP441 SCK=14 WS=40 SD=47 (GPIO 21 is dead on this board; no SD card, it uses 40; L/R to GND, VDD to 3.3 V), passive buzzer + on GPIO 1,
+# Wiring: INMP441 SCK=14 WS=3 or 40 SD=47 (GPIO 21 is dead on this board; no SD card, it uses 40; L/R to GND, VDD to 3.3 V), passive buzzer + on GPIO 1,
 # SSD1306 OLED SDA=41 SCL=42 (VCC 3.3 V). Needs face.py and lib/ssd1306.py on the board.
 import array
 import asyncio
@@ -40,8 +40,27 @@ T_SOUND, T_STATUS, T_CMD, T_IP = ROOT + b"sound", ROOT + b"status", ROOT + b"cmd
 CLIENT_ID = b"D1478289-deskmate-head"
 
 cam = Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.VGA, jpeg_quality=70, fb_count=2)
-mic = I2S(0, sck=Pin(14), ws=Pin(40), sd=Pin(47), mode=I2S.RX, bits=32,
-          format=I2S.MONO, rate=16000, ibuf=64000)  # 0.5 s of audio, so camera streaming can't make it drop samples
+
+
+def open_mic():
+    """Open the mic with its WS wire on GPIO 3 (breadboard) or 40: keep the pin that gives a signal, else 3."""
+    test = array.array("i", bytes(4096))
+    for ws in (3, 40):
+        m = I2S(0, sck=Pin(14), ws=Pin(ws), sd=Pin(47), mode=I2S.RX, bits=32,
+                format=I2S.MONO, rate=16000, ibuf=64000)  # 0.5 s of audio, so the camera can't make it drop samples
+        for _ in range(5):  # 0.3 s: the mic needs a moment to wake up
+            m.readinto(test)
+        if max(test) != min(test):
+            print("mic OK, WS on GPIO", ws)
+            return m
+        m.deinit()
+        Pin(ws, Pin.IN, None)
+    print("mic silent on GPIO 3 and 40")
+    return I2S(0, sck=Pin(14), ws=Pin(3), sd=Pin(47), mode=I2S.RX, bits=32,
+               format=I2S.MONO, rate=16000, ibuf=64000)
+
+
+mic = open_mic()
 CHUNK = 512  # samples per read = 32 ms at 16 kHz
 mic_buf = array.array("i", bytes(4 * CHUNK))
 pcm_buf = bytearray(2 * CHUNK)
