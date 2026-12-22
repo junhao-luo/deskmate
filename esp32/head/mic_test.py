@@ -1,11 +1,11 @@
-# Mic wiring test for the head board (INMP441 SCK=14 WS=21 SD=47). Doesn't change anything on the board.
+# Mic wiring test for the head board (INMP441 SCK=14 WS=40 SD=47). Doesn't change anything on the board.
 # Run: mpremote connect COM6 run esp32/head/mic_test.py   (then reset the board to start main.py again)
 import array
 import time
 
 from machine import I2S, Pin
 
-SCK, WS, SD = 14, 21, 47
+SCK, WS, SD = 14, 40, 47
 
 # 1. Clocks stopped: the mic lets go of SD, so every line should follow the ESP32's weak pull-up.
 time.sleep_ms(100)
@@ -17,7 +17,7 @@ for name, n in (("SCK", SCK), ("WS", WS), ("SD", SD)):
         levels.append(p.value())
     up, down = levels
     print(name, "GPIO", n, "pull-up reads", up, "pull-down reads", down,
-          "-> HELD AT GND" if not up else "-> HELD AT 3.3V" if down else "-> not shorted")
+          "-> HELD AT GND" if not up else ("-> board's own pull-up, normal for 40" if n == 40 else "-> HELD AT 3.3V") if down else "-> not shorted")
 
 
 # 2. Clocks running: read left and right separately, with SD pulled up and then down.

@@ -9,7 +9,7 @@
 # The old version is main_old.py.
 # - Draws the robot's face on the OLED: MQTT {"face":..,"say":..} or http://<board-ip>/show?face=..&say=..&line=..
 #   (the body board sends its alerts and IP this way)
-# Wiring: INMP441 SCK=14 WS=21 SD=47 (L/R to GND, VDD to 3.3 V), passive buzzer + on GPIO 1,
+# Wiring: INMP441 SCK=14 WS=40 SD=47 (GPIO 21 is dead on this board; no SD card, it uses 40; L/R to GND, VDD to 3.3 V), passive buzzer + on GPIO 1,
 # SSD1306 OLED SDA=41 SCL=42 (VCC 3.3 V). Needs face.py and lib/ssd1306.py on the board.
 import array
 import asyncio
@@ -40,7 +40,7 @@ T_SOUND, T_STATUS, T_CMD, T_IP = ROOT + b"sound", ROOT + b"status", ROOT + b"cmd
 CLIENT_ID = b"D1478289-deskmate-head"
 
 cam = Camera(pixel_format=PixelFormat.JPEG, frame_size=FrameSize.VGA, jpeg_quality=70, fb_count=2)
-mic = I2S(0, sck=Pin(14), ws=Pin(21), sd=Pin(47), mode=I2S.RX, bits=32,
+mic = I2S(0, sck=Pin(14), ws=Pin(40), sd=Pin(47), mode=I2S.RX, bits=32,
           format=I2S.MONO, rate=16000, ibuf=64000)  # 0.5 s of audio, so camera streaming can't make it drop samples
 CHUNK = 512  # samples per read = 32 ms at 16 kHz
 mic_buf = array.array("i", bytes(4 * CHUNK))
