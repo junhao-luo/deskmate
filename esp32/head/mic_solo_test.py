@@ -1,5 +1,5 @@
 # Test an INMP441 mic alone on a spare ESP32 (MicroPython). Open in Thonny and press Run, or: mpremote run mic_solo_test.py
-# ESP32 (WROOM): SCK=26 WS=25 SD=33.   ESP32-S3: SCK=4 WS=5 SD=6.
+# ESP32 (WROOM): SCK=26 WS=25 SD=33.   ESP32-S3 or C3: SCK=4 WS=5 SD=6.
 # Mic VDD to 3V3 (never 5V), GND to GND, L/R to GND.
 import array
 import os
@@ -7,7 +7,7 @@ import time
 
 from machine import I2S, Pin
 
-SCK, WS, SD = (4, 5, 6) if "S3" in os.uname().machine else (26, 25, 33)
+SCK, WS, SD = (4, 5, 6) if any(x in os.uname().machine for x in ("S3", "C3")) else (26, 25, 33)
 print("SCK", SCK, "WS", WS, "SD", SD, "- clap or talk near the mic")
 mic = I2S(0, sck=Pin(SCK), ws=Pin(WS), sd=Pin(SD), mode=I2S.RX, bits=32, format=I2S.STEREO,
           rate=16000, ibuf=16000)
