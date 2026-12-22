@@ -51,13 +51,29 @@ sound_level = 0  # loudest peak-to-peak in the last second, 0-65535
 buzzer = PWM(Pin(1), freq=1000, duty_u16=0)
 
 # OLED on its own software I2C bus, so it never disturbs the camera's bus
-try:
-    import ssd1306
-    _i2c = SoftI2C(sda=Pin(41), scl=Pin(42), freq=400_000)
-    face.init(ssd1306.SSD1306_I2C(128, 64, _i2c) if 0x3C in _i2c.scan() else None)
-except Exception as e:  # loose wire or missing driver: keep the camera running without a face
-    print("OLED not found:", e)
-face.draw_face("sleepy", "starting")
+_i2c = SoftI2C(sda=Pin(41), scl=Pin(42), freq=400_000)
+
+
+def find_oled():
+    """Start the screen if it answers; on battery it can power up later than the S3, so this is retried."""
+    try:
+        import ssd1306
+        if 0x3C in _i2c.scan():
+            face.init(ssd1306.SSD1306_I2C(128, 64, _i2c))
+            face.draw_face(*face.last)
+    except Exception as e:  # loose wire or missing driver: keep the camera running without a face
+        print("OLED not found:", e)
+        face.init(None)
+
+
+async def oled_task():
+    while True:
+        if face.oled is None:
+            find_oled()
+        await asyncio.sleep(2)
+
+
+find_oled()
 
 # Onboard RGB LED (WS2812 on GPIO 48) and blue LED (GPIO 2) off, so they don't light up the camera image
 import neopixel
@@ -315,6 +331,7 @@ async def main():
     asyncio.create_task(announce_task())
     asyncio.create_task(mqtt_task())
     asyncio.create_task(audio_task())
+    asyncio.create_task(oled_task())
     await asyncio.start_server(handle_http, "0.0.0.0", 80)
     while True:
         await asyncio.sleep(3600)

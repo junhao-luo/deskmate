@@ -4,6 +4,7 @@ import framebuf
 
 oled = None
 face_name = "happy"
+last = ("sleepy", "starting")  # redrawn when the screen comes back
 
 
 def init(display):
@@ -131,10 +132,11 @@ def _mouth(o, kind):
 
 def draw_face(name, line=""):
     """Draw a face from FACES (unknown names fall back to happy) plus an optional text line."""
-    global face_name
+    global face_name, last
     if name not in FACES:
         name = "happy"
     face_name = name
+    last = (name, line)
     if not oled:
         return
     o = oled
@@ -166,6 +168,7 @@ def draw_face(name, line=""):
         o.show()
     except OSError as e:
         print("OLED write failed:", e)
+        init(None)  # screen gone (loose wire, slow power-up): oled_task finds it again
 
 
 def draw_say(text):
@@ -187,3 +190,4 @@ def draw_say(text):
         oled.show()
     except OSError as e:
         print("OLED write failed:", e)
+        init(None)  # screen gone (loose wire, slow power-up): oled_task finds it again
