@@ -500,7 +500,7 @@ async def handle_http(reader, writer):
             body = json.dumps({"reading": reading, "head_ip": head_ip, "ip": my_ip(), "mode": mode,
                                "pc": client is not None, "edge_guard": edge_guard,
                                "pan": servo_target["pan"], "tilt": servo_target["tilt"],
-                               "battery_raw": safe(battery_adc.read)}).encode()
+                               "battery_raw": safe(battery_adc.read) if BATTERY_WIRED else None}).encode()
         elif path == "/move":
             mecanum(int(args.get("f", 0)), int(args.get("r", 0)), int(args.get("t", 0)))
         elif path == "/drive":
@@ -533,6 +533,7 @@ async def handle_http(reader, writer):
         await writer.wait_closed()
 
 
+BATTERY_WIRED = False  # set to True once the battery divider is on GPIO 34; an unconnected pin reads random values
 battery_adc = ADC(Pin(34), atten=ADC.ATTN_11DB)  # battery through the divider: raw 0-4095
 
 
