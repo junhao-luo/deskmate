@@ -46,7 +46,7 @@ Body board: 30-pin ESP-WROOM-32. GPIO27 is broken and unused.
 | 18, 19, 21, 22, 23, 16 | Rear TB6612 (soldered) |
 | 15 / 5 | Pan / tilt servo (soldered) |
 | 34 | Battery divider (soldered) |
-| 13 / 17 | I2C SDA / SCL: SCD41 (the OLED moved to the head board: S3 GPIO 41 SDA / 42 SCL) |
+| 13 / 17 | I2C SDA / SCL: SCD41, plus the OLED for the breadboard version (or on the head: S3 GPIO 41 SDA / 42 SCL; found automatically) |
 | 2 | HC-SR04 TRIG (old mic header pin D2) |
 | 36 (VP) | HC-SR04 ECHO (input-only, 3.3 V sensor so no divider) |
 | 35 | Photoresistor (old mic header pin D35) |

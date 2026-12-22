@@ -2,12 +2,13 @@
 # - Serves its own page on http://<board-ip>/ : live sensors, head camera, wheel test with a joystick.
 # - Joins WIFI_SSID; when that is missing (PC hotspot off) it opens its own "DeskMate" Wi-Fi (192.168.4.1).
 # - When the PC broker is reachable it also sends every reading to it and obeys face/say commands.
-# The face OLED is on the head board: the body sends faces to it (http://<head-ip>/show).
-# Needs wifi_config.py, scd41.py and page.html on the board. The old version is main_old.py.
+# The face OLED can sit on either board, no setting needed: if one answers on this board's I2C bus the body draws
+# on it, otherwise the body sends its faces to the head (http://<head-ip>/show).
+# Needs wifi_config.py, scd41.py, page.html, lib/ssd1306.py and face.py (the copy in esp32/head) on the board. The old version is main_old.py.
 #
 # Wiring follows the soldered perfboard (30-pin board, GPIO27 broken and unused; NEXT_STEPS.md has the full map).
 # Motors (PWM, IN1, IN2): FL 25/4/26, FR 14/32/33, RL 18/21/19, RR 22/23/16; servos pan 15, tilt 5; battery 34.
-# Sensors: SCD41 on I2C SDA=13 SCL=17, HC-SR04 TRIG=2 ECHO=36 (VCC 3.3 V, no divider),
+# Sensors: SCD41 (and the OLED, when it is on the body) on I2C SDA=13 SCL=17, HC-SR04 TRIG=2 ECHO=36 (VCC 3.3 V, no divider),
 # photoresistor=35, TCRT5000 edge sensor AO=39. GPIO12 stays free (boot strapping pin).
 # The mic and buzzer live on the head board (esp32/head).
 import asyncio
@@ -23,6 +24,7 @@ import ssl
 from machine import ADC, I2C, PWM, Pin
 from umqtt.simple import MQTTClient
 
+import face
 import wifi_config
 
 # TLS, only used when BROKER_PORT is 8883. shortcut: server certificate is not checked (CERT_NONE), add the CA file to verify it
@@ -111,7 +113,7 @@ def safe(read_fn):
         return None
 
 
-# ---------------- face (the OLED is on the head board) ----------------
+# ---------------- face (own OLED, else the one on the head board) ----------------
 FACES = ("happy", "sleepy", "sad", "worried", "angry", "curious", "silly", "disgusted", "scared", "nervous",
          "relaxed", "shy", "straining", "panic", "grossed_out", "broke", "in_love", "stinky")
 
@@ -121,10 +123,41 @@ def quote(s):
     return "".join(ch if ch.isalpha() or ch.isdigit() or ch in "-_.~" else "%%%02X" % ord(ch) for ch in s)
 
 
+def find_oled():
+    """Start the OLED if one answers on this board; called again every second, so it may be plugged in late."""
+    try:
+        i2c.writeto(0x3C, b"\x00")
+    except OSError:
+        return  # none here
+    try:
+        import ssd1306
+        face.init(ssd1306.SSD1306_I2C(128, 64, i2c))
+        face.draw_face(*face.last)
+    except Exception as e:
+        print("OLED start failed:", e)
+        face.init(None)
+
+
+find_oled()
+print("OLED on the body" if face.oled else "no OLED here, faces go to the head")
+show_lock = asyncio.Lock()  # two alerts at once: show them one after the other
+
+
 def show(face_name=None, say=None, line=""):
-    """Ask the head board to show a face (and an optional 3 s message first). Never blocks the wheels."""
-    if head_ip:
+    """Show a face (and an optional 3 s message first) on our OLED or the head's. Never blocks the wheels."""
+    if face.oled:
+        asyncio.create_task(draw_show(face_name, say, line))
+    elif head_ip:
         asyncio.create_task(send_show(face_name, say, line))
+
+
+async def draw_show(face_name, say, line):
+    async with show_lock:
+        if say:
+            face.draw_say(say)
+            await asyncio.sleep(3)
+        if face_name:
+            face.draw_face(face_name, line)
 
 
 async def send_show(face_name, say, line):
@@ -250,7 +283,8 @@ def on_cmd(topic, msg):
     except ValueError:
         print("bad cmd JSON")
         return
-    if "face" in cmd or "say" in cmd:  # an alert from the PC: pass it on to the head's screen
+    # "alert": the PC sent this to both boards, so only draw it if the OLED is here and don't pass it on
+    if ("face" in cmd or "say" in cmd) and (face.oled or not cmd.get("alert")):
         show(cmd.get("face"), cmd.get("say"))
     if cmd.get("ir_cal") in ("table", "edge"):  # store the current IR level as the table or edge reference
         calibrate_ir(cmd["ir_cal"])
@@ -392,10 +426,12 @@ async def sensor_task():
             if data.startswith(b"deskmate-head"):
                 is_new = head_ip != addr[0] or data.endswith(b"new")  # "new" = it (re)started and has no body IP yet
                 head_ip = addr[0]
-                if is_new:
+                if is_new and not face.oled:
                     show("happy", None, my_ip())
         except OSError:
             pass  # nothing received
+        if face.oled is None:
+            find_oled()
         ir = safe(read_ir)
         reading = {
             "co2": co2, "temp": temp, "hum": hum,

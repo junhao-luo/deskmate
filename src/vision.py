@@ -316,7 +316,7 @@ def run(head_ip, client, thresholds, on_obs=None):
         for alert in rules.due_alerts(tracker.update(obs, time.time()), last_sent):
             print(f"[vision] {alert['msg']}")
             if client:
-                mqtt_client.react(client, alert)
+                mqtt_client.react(client, alert, thresholds.get("pc_sound"))
 
 
 def get_head_ip(timeout=10):

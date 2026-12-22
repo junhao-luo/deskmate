@@ -2,6 +2,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import json  # noqa: E402
+
+import mqtt_client  # noqa: E402
 from mqtt_client import ROOT, connect_with_backoff, parse_message  # noqa: E402
 
 
@@ -35,3 +38,21 @@ def test_parse_message():
     assert parse_message(ROOT + "body/sensors", b'{"co2": 700}') == ("body", "sensors", {"co2": 700})
     assert parse_message(ROOT + "head/status", b"offline") == ("head", "status", "offline")
     assert parse_message(ROOT + "body/sensors", b"{broken") == ("body", "sensors", None)
+
+
+def test_react_reaches_both_boards_and_beeps_only_when_asked(monkeypatch):
+    sent, beeps = {}, []
+
+    class Pub:
+        def publish(self, topic, payload, qos=0):
+            sent[topic.replace(ROOT, "")] = json.loads(payload)
+
+    monkeypatch.setattr(mqtt_client, "pc_beep", beeps.append)
+    alert = {"type": "water", "value": 45, "msg": "drink"}
+    mqtt_client.react(Pub(), alert)
+    assert sent["pc/alert"] == alert
+    assert sent["head/cmd"] == {"buzzer": "chirp", "say": "Drink\nsome\nwater~", "face": "happy"}
+    assert sent["body/cmd"] == {"say": "Drink\nsome\nwater~", "face": "happy", "alert": True}
+    assert beeps == []
+    mqtt_client.react(Pub(), alert, pc_sound=1)
+    assert beeps == ["chirp"]

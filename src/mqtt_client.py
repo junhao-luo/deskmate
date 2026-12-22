@@ -1,6 +1,7 @@
 """MQTT link between the PC and DeskMate: subscribe to readings and status, publish alerts and commands."""
 import json
 import os
+import threading
 import time
 
 import paho.mqtt.client as mqtt
@@ -79,13 +80,34 @@ def send_command(client, node, cmd):
     client.publish(ROOT + node + "/cmd", json.dumps(cmd), qos=1)
 
 
-def react(client, alert):
-    """Publish an alert and make the robot react: one message to the head (the OLED is there): buzzer, cute text, face."""
+PC_TONES = {  # (Hz, ms), the same patterns as the buzzer in esp32/head/main.py
+    "alert": [(1800, 150), (1800, 150), (1800, 300)],
+    "chirp": [(2500, 100), (3200, 100)],
+}
+
+
+def pc_beep(name):
+    """Play a tone pattern on the PC speaker without holding up the caller."""
+    def play():
+        try:
+            import winsound  # Windows only
+            for freq, ms in PC_TONES.get(name, []):
+                winsound.Beep(freq, ms)
+        except (ImportError, RuntimeError) as e:
+            print("PC sound failed:", e)
+    threading.Thread(target=play).start()
+
+
+def react(client, alert, pc_sound=False):
+    """Publish an alert and make the robot react: buzzer, cute text, face; optionally beep on the PC too."""
     import rules  # local import keeps this module usable without rules in tests
     publish_alert(client, alert)
     screen_cmd, sound_cmd = rules.reaction_for(alert)
-    if screen_cmd:  # straight to the head, so the face never waits on the body board
+    if screen_cmd:  # to both boards directly: the one with the OLED draws it
         send_command(client, "head", {**sound_cmd, **screen_cmd})
+        send_command(client, "body", {**screen_cmd, "alert": True})
+        if pc_sound:
+            pc_beep(sound_cmd["buzzer"])
 
 
 if __name__ == "__main__":

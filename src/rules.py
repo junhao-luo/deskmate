@@ -15,6 +15,7 @@ DEFAULT_THRESHOLDS = {
     "stand_min": 50,     # minutes seated before the stand-up reminder
     "posture_s": 30,     # seconds of bad posture before the posture reminder
     "screen_bright": 50, # % laptop brightness above which a dark room needs a lamp
+    "pc_sound": 0,       # 1 = the PC speaker also beeps for every alert (when the robot's buzzer can't)
 }
 
 
@@ -50,7 +51,7 @@ def check_reading(reading, thresholds):
 
 
 # How the robot reacts to each alert: a short cute OLED message (at most 8 characters a line,
-# since the body draws it in double-size letters), then a face, plus a buzzer sound on the head.
+# since it is drawn in double-size letters), then a face, plus a buzzer sound on the head.
 REACTIONS = {
     "co2_high": ("Stuffy!\nOpen a\nwindow~", "worried", "alert"),
     "co2_warn": ("Air is\ngetting\nstale~", "nervous", "chirp"),
@@ -67,7 +68,7 @@ REACTIONS = {
 
 
 def reaction_for(alert):
-    """Return (body command, head command) for an alert, or (None, None) for an unknown type."""
+    """Return (screen command, sound command) for an alert, or (None, None) for an unknown type."""
     if alert["type"] not in REACTIONS:
         return None, None
     text, face, sound = REACTIONS[alert["type"]]

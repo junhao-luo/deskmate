@@ -23,6 +23,9 @@ THRESHOLD_LABELS = {
     "light_min": "Too dark below (0-4095)",
     "work_min": "Pomodoro work (min)",
     "break_min": "Pomodoro break (min)",
+    "water_min": "Water reminder after (min)",
+    "posture_s": "Posture reminder after (s)",
+    "stand_min": "Stand-up reminder after (min)",
 }
 HISTORY_MAX = 3600  # one hour of readings at one per second
 LOG_EVERY_S = 5     # csv gets one row every 5 s, matching the CO2 sensor
@@ -53,7 +56,7 @@ def handle_alerts(alerts):
         c = state["client"]
         if c is None:
             continue
-        mqtt_client.react(c, a)
+        mqtt_client.react(c, a, state["thresholds"]["pc_sound"])
 
 
 def on_data(node, kind, data):
@@ -192,12 +195,24 @@ def send_command():
         print(f"  Sent {label}")
 
 
+def pc_sound():
+    """Turn the PC speaker beep for alerts on or off."""
+    with lock:
+        t = state["thresholds"]
+        t["pc_sound"] = 0 if t["pc_sound"] else 1
+    storage.save_thresholds(t)
+    print(f"  PC speaker beep for alerts: {'on' if t['pc_sound'] else 'off'}")
+    if t["pc_sound"]:
+        mqtt_client.pc_beep("chirp")
+
+
 MENU = {
     1: ("Live view", live_view),
     2: ("Set thresholds", set_thresholds),
     3: ("Start / stop Pomodoro", pomodoro),
     4: ("Daily stats", show_stats),
     5: ("Send command", send_command),
+    6: ("PC speaker beep on / off", pc_sound),
 }
 
 
