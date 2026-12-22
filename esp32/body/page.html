@@ -61,12 +61,12 @@ let ws=null;
 function openWs(){ws=new WebSocket('ws://'+location.host+'/ws');ws.onclose=()=>{ws=null;setTimeout(openWs,1000)};}
 openWs();
 function cmd(text,url){if(ws&&ws.readyState==1)ws.send(text);else get(url);}
-// head joystick: the further you push, the faster the head turns (up to 80 degrees/s)
+// head joystick: the further you push, the faster the head turns (up to 40 degrees/s)
 const PAN_DIR=-1,TILT_DIR=1; // swap a sign if that direction is mirrored on the robot
 const hpad=$('hpad'),hknob=$('hknob');let hx=0,hy=0,hTimer=null;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function look(){headText();const p=Math.round(pan),t=Math.round(tilt);cmd(`p,${p},${t}`,`/look?pan=${p}&tilt=${t}`);}
-function headStep(){if(!headSet)return;pan=clamp(pan+PAN_DIR*hx*4,10,170);tilt=clamp(tilt+TILT_DIR*hy*4,45,135);look();}
+function headStep(){if(!headSet)return;pan=clamp(pan+PAN_DIR*hx*2,10,170);tilt=clamp(tilt+TILT_DIR*hy*2,45,135);look();}
 function headMove(e){const b=hpad.getBoundingClientRect();
  let x=(e.clientX-b.left-120)/85,y=(e.clientY-b.top-120)/85;const n=Math.hypot(x,y);if(n>1){x/=n;y/=n}
  hx=x;hy=-y;hknob.style.left=(85+x*85)+'px';hknob.style.top=(85+y*85)+'px';}

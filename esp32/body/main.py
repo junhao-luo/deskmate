@@ -205,10 +205,11 @@ stop_all()
 # ---------------- head servos ----------------
 # name: (pin, lowest angle, highest angle). Tilt is limited so the head can't hit its mount: adjust to yours.
 SERVOS = {"pan": (15, 10, 170), "tilt": (5, 45, 135)}
-SERVO_STEP = 2  # degrees every 20 ms (100 degrees/s): smooth, and gentler on the 5 V supply than a jump
+SERVO_STEP = 1  # degrees every 20 ms (50 degrees/s): fast moves dip the 5 V supply and restart the head board
 servo_pwm = {n: PWM(Pin(s[0]), freq=50, duty_u16=0) for n, s in SERVOS.items()}  # no pulse: limp until used
 servo_target = {"pan": 90, "tilt": 90}
-servo_now = {"pan": None, "tilt": None}  # None = not moved since power-up
+servo_now = {}
+servo_on = asyncio.Event()  # set by the first head command
 
 
 def servo_duty(angle):
@@ -221,15 +222,18 @@ def look(pan, tilt):
     for name, angle in (("pan", pan), ("tilt", tilt)):
         _, low, high = SERVOS[name]
         servo_target[name] = max(low, min(high, int(angle)))
-        if servo_now[name] is None:  # real position unknown after power-up, so the first move can't be smooth
-            servo_now[name] = servo_target[name]
-            servo_pwm[name].duty_u16(servo_duty(servo_now[name]))
+    servo_on.set()
 
 
 async def servo_task():
+    await servo_on.wait()
+    for name in SERVOS:  # position unknown after power-up, so this first move is a jump: one servo at a time
+        servo_now[name] = servo_target[name]
+        servo_pwm[name].duty_u16(servo_duty(servo_now[name]))
+        await asyncio.sleep_ms(700)
     while True:
         for name, now in servo_now.items():
-            if now is not None and now != servo_target[name]:
+            if now != servo_target[name]:
                 now += max(-SERVO_STEP, min(SERVO_STEP, servo_target[name] - now))
                 servo_now[name] = now
                 servo_pwm[name].duty_u16(servo_duty(now))
