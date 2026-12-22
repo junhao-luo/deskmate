@@ -6,7 +6,7 @@
 # Needs wifi_config.py, scd41.py and page.html on the board. The old version is main_old.py.
 #
 # Wiring follows the soldered perfboard (30-pin board, GPIO27 broken and unused; NEXT_STEPS.md has the full map).
-# Motors (PWM, IN1, IN2): FL 14/33/32, FR 25/26/4, RL 18/21/19, RR 22/23/16; servos pan 15, tilt 5; battery 34.
+# Motors (PWM, IN1, IN2): FL 25/4/26, FR 14/32/33, RL 18/21/19, RR 22/23/16; servos pan 15, tilt 5; battery 34.
 # Sensors: SCD41 on I2C SDA=13 SCL=17, HC-SR04 TRIG=2 ECHO=36 (VCC 3.3 V, no divider),
 # photoresistor=35, TCRT5000 edge sensor AO=39. GPIO12 stays free (boot strapping pin).
 # The mic and buzzer live on the head board (esp32/head).
@@ -146,8 +146,8 @@ async def send_show(face_name, say, line):
 # ---------------- wheels ----------------
 # name: (PWM, IN1, IN2) on the two TB6612 drivers. Left side = FL + RL, right side = FR + RR.
 WHEELS = {
-    "FL": (14, 33, 32),
-    "FR": (25, 26, 4),
+    "FL": (25, 4, 26),
+    "FR": (14, 32, 33),
     "RL": (18, 21, 19),
     "RR": (22, 23, 16),
 }

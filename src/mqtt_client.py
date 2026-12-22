@@ -80,13 +80,12 @@ def send_command(client, node, cmd):
 
 
 def react(client, alert):
-    """Publish an alert and make the robot react: head buzzer, then the body's OLED message and face."""
+    """Publish an alert and make the robot react: one message to the head (the OLED is there): buzzer, cute text, face."""
     import rules  # local import keeps this module usable without rules in tests
     publish_alert(client, alert)
-    body_cmd, head_cmd = rules.reaction_for(alert)
-    if body_cmd:
-        send_command(client, "head", head_cmd)
-        send_command(client, "body", body_cmd)
+    screen_cmd, sound_cmd = rules.reaction_for(alert)
+    if screen_cmd:  # straight to the head, so the face never waits on the body board
+        send_command(client, "head", {**sound_cmd, **screen_cmd})
 
 
 if __name__ == "__main__":
