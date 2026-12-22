@@ -30,7 +30,7 @@ def listen(pull):
         mic.readinto(buf)
     out = []
     for ch in (0, 1):
-        s = [v >> 8 for v in buf[ch::2]]
+        s = [buf[i] >> 8 for i in range(ch, len(buf), 2)]
         out.append((min(s), max(s), len(set(s))))
     mic.deinit()
     return out
