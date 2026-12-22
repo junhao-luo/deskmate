@@ -15,6 +15,7 @@ import asyncio
 import binascii
 import hashlib
 import json
+import os
 import socket
 import time
 
@@ -42,7 +43,8 @@ SEND_EVERY_MS = 1000  # distance/light/edge every second; the SCD41 itself only 
 
 # ---------------- hardware ----------------
 # Free the bus first: a device left mid-byte by a reset can hold SDA low until it gets 9 clocks
-SDA, SCL, TRIG, ECHO, LIGHT, IR = 13, 17, 2, 36, 35, 39
+IS_C3 = "C3" in os.uname().machine  # spare ESP32-C3: sensors and OLED only, it has too few pins for wheels and servos
+SDA, SCL, TRIG, ECHO, LIGHT, IR = (5, 6, 3, 4, 0, 1) if IS_C3 else (13, 17, 2, 36, 35, 39)
 scl_pin = Pin(SCL, Pin.OUT, value=1)
 for _ in range(9):
     scl_pin.value(0)
@@ -184,7 +186,7 @@ WHEELS = {
 LEFT, RIGHT = ("FL", "RL"), ("FR", "RR")
 DEADMAN_MS = 600  # no drive command for this long = stop (the page sends one every 150 ms while you hold)
 motors = {}
-for _name, (_pwm, _in1, _in2) in WHEELS.items():
+for _name, (_pwm, _in1, _in2) in ({} if IS_C3 else WHEELS).items():
     motors[_name] = (PWM(Pin(_pwm), freq=1000, duty_u16=0), Pin(_in1, Pin.OUT, value=0), Pin(_in2, Pin.OUT, value=0))
 last_drive = time.ticks_ms()
 edge_guard = False  # when on, forward driving stops while the edge sensor sees no table
@@ -192,6 +194,8 @@ edge_guard = False  # when on, forward driving stops while the edge sensor sees 
 
 def set_wheel(name, speed):
     """speed -100..100 (minus = backwards, 0 = stop)."""
+    if name not in motors:  # ESP32-C3: no wheels
+        return
     pwm, in1, in2 = motors[name]
     speed = max(-100, min(100, int(speed)))
     in1.value(1 if speed > 0 else 0)
@@ -236,7 +240,7 @@ stop_all()
 # name: (pin, lowest angle, highest angle). Tilt is limited so the head can't hit its mount: adjust to yours.
 SERVOS = {"pan": (15, 10, 170), "tilt": (5, 45, 135)}
 SERVO_STEP = 1  # degrees every 20 ms (50 degrees/s): fast moves dip the 5 V supply and restart the head board
-servo_pwm = {n: PWM(Pin(s[0]), freq=50, duty_u16=0) for n, s in SERVOS.items()}  # no pulse: limp until used
+servo_pwm = {n: PWM(Pin(s[0]), freq=50, duty_u16=0) for n, s in ({} if IS_C3 else SERVOS).items()}  # no pulse: limp until used
 servo_target = {"pan": 90, "tilt": 90}
 servo_now = {}
 servo_on = asyncio.Event()  # set by the first head command
@@ -249,6 +253,8 @@ def servo_duty(angle):
 
 def look(pan, tilt):
     """Ask the head to turn; servo_task moves it there."""
+    if IS_C3:  # no servos
+        return
     for name, angle in (("pan", pan), ("tilt", tilt)):
         _, low, high = SERVOS[name]
         servo_target[name] = max(low, min(high, int(angle)))
@@ -570,7 +576,7 @@ async def handle_http(reader, writer):
 
 
 BATTERY_WIRED = False  # set to True once the battery divider is on GPIO 34; an unconnected pin reads random values
-battery_adc = ADC(Pin(34), atten=ADC.ATTN_11DB)  # battery through the divider: raw 0-4095
+battery_adc = None if IS_C3 else ADC(Pin(34), atten=ADC.ATTN_11DB)  # battery through the divider: raw 0-4095
 
 
 async def main():
