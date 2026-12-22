@@ -192,6 +192,7 @@ async def wifi_task():
             ssid, pw = nets[i % len(nets)]
             i += 1
             print("joining", ssid)
+            face.draw_face("sleepy", "wifi: " + ssid)  # shows which Wi-Fi it is waiting for
             try:
                 wlan.connect(ssid, pw)
             except OSError as e:
