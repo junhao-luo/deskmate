@@ -179,6 +179,7 @@ wlan = network.WLAN(network.STA_IF)
 wlan.active(True)
 client = None
 DISCOVERY_PORT = 4210
+body_known = False  # True once the body has sent its IP for the screen
 
 
 async def wifi_task():
@@ -200,7 +201,7 @@ async def wifi_task():
             for _ in range(60):
                 if wlan.isconnected():
                     print("Wi-Fi OK", ssid, "camera: http://%s/stream" % wlan.ifconfig()[0])
-                    face.draw_face("happy", wlan.ifconfig()[0])
+                    face.draw_face("happy", "finding body")  # the body answers with its IP (see announce_task)
                     break
                 await asyncio.sleep_ms(250)
             else:
@@ -209,7 +210,10 @@ async def wifi_task():
 
 
 async def announce_task():
-    """Every 5 s tell the body board where the camera is (broadcast, plus the gateway = body on its own Wi-Fi)."""
+    """Every 5 s tell the body board where the camera is (broadcast, plus the gateway = body on its own Wi-Fi).
+
+    "new" asks the body to send its IP for the screen; it is added until that has arrived.
+    """
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     while True:
         if wlan.isconnected():
@@ -217,7 +221,7 @@ async def announce_task():
             bcast = ".".join(str(int(a) | (255 - int(m))) for a, m in zip(ip.split("."), mask.split(".")))
             for dest in (bcast, gw):
                 try:
-                    s.sendto(b"deskmate-head", (dest, DISCOVERY_PORT))
+                    s.sendto(b"deskmate-head" if body_known else b"deskmate-head new", (dest, DISCOVERY_PORT))
                 except OSError:
                     pass
         await asyncio.sleep(5)
@@ -274,6 +278,7 @@ async def mqtt_task():
 # ---------------- camera web server ----------------
 async def handle_http(reader, writer):
     """Serve /stream (MJPEG for an <img> tag), /audio (raw PCM) or /snap (one JPEG)."""
+    global body_known
     try:
         request = await reader.readline()
         while await reader.readline() not in (b"\r\n", b""):
@@ -284,6 +289,8 @@ async def handle_http(reader, writer):
             for part in q.partition("?")[2].split("&"):
                 k, _, v = part.partition("=")
                 args[k] = unquote(v)
+            if args.get("line"):
+                body_known = True
             asyncio.create_task(show(args.get("face"), args.get("say"), args.get("line", "")))
             writer.write(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\n\r\nok")
             await writer.drain()

@@ -114,7 +114,6 @@ def safe(read_fn):
 # ---------------- face (the OLED is on the head board) ----------------
 FACES = ("happy", "sleepy", "sad", "worried", "angry", "curious", "silly", "disgusted", "scared", "nervous",
          "relaxed", "shy", "straining", "panic", "grossed_out", "broke", "in_love", "stinky")
-pending_show = None  # last face/message, sent again once the head's IP is known
 
 
 def quote(s):
@@ -124,8 +123,6 @@ def quote(s):
 
 def show(face_name=None, say=None, line=""):
     """Ask the head board to show a face (and an optional 3 s message first). Never blocks the wheels."""
-    global pending_show
-    pending_show = (face_name, say, line)
     if head_ip:
         asyncio.create_task(send_show(face_name, say, line))
 
@@ -393,10 +390,10 @@ async def sensor_task():
         try:
             data, addr = udp.recvfrom(64)
             if data.startswith(b"deskmate-head"):
-                if head_ip != addr[0]:
-                    head_ip = addr[0]
-                    if pending_show:  # the head just turned up: show the body's IP on it
-                        show(*pending_show)
+                is_new = head_ip != addr[0] or data.endswith(b"new")  # "new" = it (re)started and has no body IP yet
+                head_ip = addr[0]
+                if is_new:
+                    show("happy", None, my_ip())
         except OSError:
             pass  # nothing received
         ir = safe(read_ir)
