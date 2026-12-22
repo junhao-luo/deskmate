@@ -12,6 +12,7 @@ h1{font-size:20px;margin:0 0 8px}h2{font-size:16px;margin:14px 0 6px}small{color
 .wheels{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-width:360px}
 .wheel{text-align:center}.wheel b{display:block;margin-bottom:4px}
 button{font-size:18px;padding:10px 14px;margin:2px;border:0;border-radius:8px;background:#3b6fd6;color:#fff;touch-action:none}
+.servo{display:block;margin:8px 0}.servo input{width:240px;height:32px;vertical-align:middle;touch-action:none}
 #stop{background:#d64545;width:100%;max-width:360px;font-size:20px}
 #pad{width:240px;height:240px;border-radius:50%;background:#dde3ee;position:relative;touch-action:none;margin:6px 0}
 #knob{width:70px;height:70px;border-radius:50%;background:#3b6fd6;position:absolute;left:85px;top:85px}
@@ -20,6 +21,10 @@ button{font-size:18px;padding:10px 14px;margin:2px;border:0;border-radius:8px;ba
 <div class="grid" id="grid"></div>
 <h2>Head camera</h2>
 <img id="cam" alt="head camera not found yet"><br><a id="camlink" target="_blank"></a>
+<h2>Head <small>turn and tilt the camera</small></h2>
+<label class="servo">Pan <input type="range" id="pan" min="10" max="170" value="90"> <span id="panv">90</span>°</label>
+<label class="servo">Tilt <input type="range" id="tilt" min="45" max="135" value="90"> <span id="tiltv">90</span>°</label>
+<button id="center">Center</button>
 <h2>Drive <small>joystick: push up/down to drive, left/right to slide sideways</small></h2>
 <div id="pad"><div id="knob"></div></div>
 <button id="tl">⟲ Turn left</button><button id="tr">Turn right ⟳</button><br>
@@ -35,6 +40,8 @@ const $=id=>document.getElementById(id), get=u=>fetch(u).catch(()=>{});
 const F=[["co2","CO₂","ppm",0],["temp","Temp","°C",1],["hum","Humidity","%",0],["dist_cm","Distance","cm",1],["light","Light","",0],["ir","IR","",0],["edge","Table","",-1]];
 $('grid').innerHTML=F.map(f=>`<div class="card"><div class="l">${f[1]}</div><div class="v" id="v_${f[0]}">–</div></div>`).join('')+
  '<div class="card"><div class="l">Battery (raw)</div><div class="v" id="v_bat">–</div></div>';
+let headSet=false,headTimer=null; // headSet: sliders already show the robot's position (or were moved by hand)
+function headText(){$('panv').textContent=$('pan').value;$('tiltv').textContent=$('tilt').value;}
 async function poll(){try{const d=await (await fetch('/data')).json(), r=d.reading||{};
  for(const [k,,u,p] of F){const el=$('v_'+k),v=r[k]; if(v===null||v===undefined){el.textContent='–';continue}
   if(k=='edge'){el.textContent=v?'EDGE!':'on table';el.className='v '+(v?'bad':'ok');continue}
@@ -42,6 +49,7 @@ async function poll(){try{const d=await (await fetch('/data')).json(), r=d.readi
  $('v_bat').textContent=d.battery_raw??'–';
  $('net').textContent=`${d.ip} · ${d.mode}${d.pc?' · PC connected':''}`;
  $('guard').checked=d.edge_guard;
+ if(!headSet&&d.pan!==undefined){headSet=true;$('pan').value=d.pan;$('tilt').value=d.tilt;headText();}
  if(d.head_ip&&!$('cam').src){const u='http://'+d.head_ip+'/stream';$('cam').src=u;$('camlink').href=u;$('camlink').textContent='Open camera in its own tab';}
 }catch(e){} setTimeout(poll,1000);}
 poll();
@@ -52,6 +60,11 @@ let ws=null;
 function openWs(){ws=new WebSocket('ws://'+location.host+'/ws');ws.onclose=()=>{ws=null;setTimeout(openWs,1000)};}
 openWs();
 function cmd(text,url){if(ws&&ws.readyState==1)ws.send(text);else get(url);}
+// head sliders: at most one message every 50 ms, always with the newest position
+function look(){headSet=true;headText();if(headTimer)return;
+ headTimer=setTimeout(()=>{headTimer=null;const p=$('pan').value,t=$('tilt').value;cmd(`p,${p},${t}`,`/look?pan=${p}&tilt=${t}`)},50);}
+$('pan').oninput=$('tilt').oninput=look;
+$('center').onclick=()=>{$('pan').value=$('tilt').value=90;look();};
 // joystick: up = forward, sideways = turn; sends every 150 ms while held, the robot stops 0.6 s after the last one
 let jx=0,jy=0,held=false,timer=null;
 const pad=$('pad'),knob=$('knob');

@@ -202,6 +202,40 @@ def mecanum(forward, right, turn):
 stop_all()
 
 
+# ---------------- head servos ----------------
+# name: (pin, lowest angle, highest angle). Tilt is limited so the head can't hit its mount: adjust to yours.
+SERVOS = {"pan": (15, 10, 170), "tilt": (5, 45, 135)}
+SERVO_STEP = 2  # degrees every 20 ms (100 degrees/s): smooth, and gentler on the 5 V supply than a jump
+servo_pwm = {n: PWM(Pin(s[0]), freq=50, duty_u16=0) for n, s in SERVOS.items()}  # no pulse: limp until used
+servo_target = {"pan": 90, "tilt": 90}
+servo_now = {"pan": None, "tilt": None}  # None = not moved since power-up
+
+
+def servo_duty(angle):
+    """0..180 degrees -> 0.5..2.5 ms pulse in a 20 ms period, as a 16-bit duty."""
+    return (500 + angle * 2000 // 180) * 65535 // 20000
+
+
+def look(pan, tilt):
+    """Ask the head to turn; servo_task moves it there."""
+    for name, angle in (("pan", pan), ("tilt", tilt)):
+        _, low, high = SERVOS[name]
+        servo_target[name] = max(low, min(high, int(angle)))
+        if servo_now[name] is None:  # real position unknown after power-up, so the first move can't be smooth
+            servo_now[name] = servo_target[name]
+            servo_pwm[name].duty_u16(servo_duty(servo_now[name]))
+
+
+async def servo_task():
+    while True:
+        for name, now in servo_now.items():
+            if now is not None and now != servo_target[name]:
+                now += max(-SERVO_STEP, min(SERVO_STEP, servo_target[name] - now))
+                servo_now[name] = now
+                servo_pwm[name].duty_u16(servo_duty(now))
+        await asyncio.sleep_ms(20)
+
+
 # ---------------- commands (MQTT) ----------------
 def on_cmd(topic, msg):
     """Handle {"face":..}, {"say":..}, {"ir_cal":"table"|"edge"}. Buzzer commands go to the head board."""
@@ -401,7 +435,8 @@ def query(request):
 
 
 def ws_command(text):
-    """One joystick message: "m,<forward>,<right>,<turn>" | "d,<left>,<right>" | "w,<wheel>,<speed>" | "s" (stop)."""
+    """One joystick message: "m,<forward>,<right>,<turn>" | "d,<left>,<right>" | "w,<wheel>,<speed>" |
+    "p,<pan>,<tilt>" (head, degrees) | "s" (stop)."""
     global last_drive
     parts = text.split(",")
     if parts[0] == "m" and len(parts) == 4:
@@ -411,6 +446,8 @@ def ws_command(text):
     elif parts[0] == "w" and len(parts) == 3 and parts[1] in WHEELS:
         last_drive = time.ticks_ms()
         set_wheel(parts[1], int(parts[2]))
+    elif parts[0] == "p" and len(parts) == 3:
+        look(int(parts[1]), int(parts[2]))
     else:
         stop_all()
 
@@ -461,6 +498,7 @@ async def handle_http(reader, writer):
         if path == "/data":
             body = json.dumps({"reading": reading, "head_ip": head_ip, "ip": my_ip(), "mode": mode,
                                "pc": client is not None, "edge_guard": edge_guard,
+                               "pan": servo_target["pan"], "tilt": servo_target["tilt"],
                                "battery_raw": safe(battery_adc.read)}).encode()
         elif path == "/move":
             mecanum(int(args.get("f", 0)), int(args.get("r", 0)), int(args.get("t", 0)))
@@ -469,6 +507,8 @@ async def handle_http(reader, writer):
         elif path == "/wheel" and args.get("w") in WHEELS:
             last_drive = time.ticks_ms()
             set_wheel(args["w"], int(args.get("s", 0)))
+        elif path == "/look":
+            look(int(args.get("pan", servo_target["pan"])), int(args.get("tilt", servo_target["tilt"])))
         elif path == "/stop":
             stop_all()
         elif path == "/guard":
@@ -500,6 +540,7 @@ async def main():
     asyncio.create_task(sensor_task())
     asyncio.create_task(mqtt_task())
     asyncio.create_task(deadman_task())
+    asyncio.create_task(servo_task())
     await asyncio.start_server(handle_http, "0.0.0.0", 80)
     while True:
         await asyncio.sleep(3600)
