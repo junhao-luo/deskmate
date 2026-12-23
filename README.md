@@ -97,6 +97,8 @@ cd deskmate
 uv sync
 ```
 
+If `uv sync` reports a hardlink error, which can happen in a OneDrive folder, run `uv sync --link-mode=copy`.
+
 **2. Let the boards reach Mosquitto.** Add these two lines to `mosquitto.conf`, then restart Mosquitto. They allow connections without a password, so use them only on your own network.
 
 ```
@@ -191,4 +193,4 @@ The sources of the 3D models in the pictures are on the last slide.
 
 - **Tool:** Claude (Anthropic)
 - **Used for:** planning the schedule and pin plan; drafting and debugging the MicroPython, Python and Node-RED code; flashing and testing the boards; finding causes of hardware problems; the 3D casing model and diagrams; drafting the slides, notes and this README
-- **What I did, changed and verified myself:** `[TODO: Eljhon's own words]`
+- **What I did, changed and verified myself:** see the last slide of [the presentation](slides/final_project.pdf)
