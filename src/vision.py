@@ -27,6 +27,7 @@ DRINK_OBJECTS = {"cup", "bottle", "wine glass"}
 MOUTH_ONLY_OBJECTS = {"cell phone"}
 MODEL_DIR = os.path.join(os.environ.get("USERPROFILE", "."), "deskmate_models")
 ABSENT_S = 120          # not seen this long = the person left, so the sitting timer restarts
+DRINK_WRIST = 0.9       # a drink needs a wrist this near the mouth, in shoulder widths (clips: drinks 0.4-0.7, false ones 1.4+)
 DRINK_HOLD_S = 1.0      # a cup at the face this long counts as a drink
 BASELINE_FRAMES = 20    # the first 20 frames with a pose set this person's upright neck ratio
 SLOUCH_FACTOR = 0.89    # neck ratio below 89% of the upright baseline = slouching (live: upright 0.92, slouch 0.76-0.81)
@@ -260,7 +261,7 @@ def analyse(models, frame, learned=None):
     """Run both models on one BGR camera frame. Returns (obs, points, objects).
 
     With a learned PoseModel, obs also gets "label" (upright / slouch / lean / drinking),
-    and a "drinking" label counts as drinking.
+    and a "drinking" label counts as drinking when a wrist is near the mouth.
     """
     import cv2
     import mediapipe as mp
@@ -278,7 +279,11 @@ def analyse(models, frame, learned=None):
     feats = features(points, objects) if learned else None
     if feats is not None:
         obs["label"] = learned.predict(feats)
-        obs["drinking"] = obs["drinking"] or obs["label"] == "drinking"
+        if obs["label"] == "drinking":
+            if feats[-1] < DRINK_WRIST:
+                obs["drinking"] = True
+            else:
+                obs["label"] = None  # no hand at the mouth: not a drink, the posture rules decide
     return obs, points, objects
 
 
