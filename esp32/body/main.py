@@ -43,8 +43,9 @@ SEND_EVERY_MS = 1000  # distance/light/edge every second; the SCD41 itself only 
 
 # ---------------- hardware ----------------
 # Free the bus first: a device left mid-byte by a reset can hold SDA low until it gets 9 clocks
-IS_C3 = "C3" in os.uname().machine  # spare ESP32-C3: sensors and OLED only, it has too few pins for wheels and servos
-SDA, SCL, TRIG, ECHO, LIGHT, IR = (5, 6, 3, 4, 0, 1) if IS_C3 else (13, 17, 2, 36, 35, 39)
+IS_C3 = "C3" in os.uname().machine  # spare ESP32-C3F-Kit: sensors and OLED only, too few pins for wheels and servos
+# On the C3 kit an RGB LED hangs on 3/4/5 (fine for the TRIG output only), 2/8/9 are boot pins, 18/19 USB
+SDA, SCL, TRIG, ECHO, LIGHT, IR = (7, 6, 3, 10, 0, 1) if IS_C3 else (13, 17, 2, 36, 35, 39)
 scl_pin = Pin(SCL, Pin.OUT, value=1)
 for _ in range(9):
     scl_pin.value(0)
