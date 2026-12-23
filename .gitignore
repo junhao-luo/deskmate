@@ -13,6 +13,7 @@ data/
 
 # Video goes in the submission zip, not in git
 video/*.mp4
+video/raw/
 
 # Node-RED runtime files (only the exported flow.json is committed)
 node-red/.config*.json
