@@ -48,14 +48,24 @@ h1{{font-size:28px;margin:0 0 4px}} h2{{font-size:18px;margin:28px 0 8px}} p{{co
 button{{font-size:16px;padding:12px 16px;margin:0 8px 8px 0;border:0;border-radius:8px;background:#2563a8;color:#fff;cursor:pointer}}
 button:hover{{background:#1b4c82}} .row{{display:flex;align-items:center;gap:12px;margin-bottom:8px}} .row label{{width:200px}}
 .row input{{font-size:16px;padding:10px;width:110px;border:1px solid #aaa;border-radius:8px}} .row button{{margin:0}}
+#count{{font-size:72px;font-weight:700;line-height:1.1;min-height:80px;color:#2563a8}} button:disabled{{background:#8a94a0;cursor:default}}
 #out{{margin-top:20px;min-height:24px;font-weight:600;color:#222}}
 </style></head><body>
 <h1>Simulated input 模擬輸入</h1><p>For testing alerts. These are not sensor readings. 測試用，不是感測器的數值。</p>
+<h2>Countdown 倒數</h2><div class="row"><label for="wait">Seconds before sending 秒</label><input id="wait" type="number" min="0" max="600" value="5"><button id="cancel" onclick="stop()" disabled>Cancel 取消</button></div>
+<div id="count" aria-hidden="true"></div>
 <h2>Sensor value 感測數值</h2>{sliders}
 <h2>Camera and timer 鏡頭與計時</h2>{buttons}
 <div id="out" role="status"></div>
 <script>
-async function send(d){{const o=document.getElementById('out');
+let timer=null; const el=i=>document.getElementById(i);
+function clear(){{clearInterval(timer);timer=null;el('count').textContent='';el('cancel').disabled=true;}}
+function stop(){{clear();el('out').textContent='Cancelled 已取消';}}
+function send(d){{clear(); const s=Math.min(600,Math.max(0,Number(el('wait').value)||0)); if(!s)return post(d);  // a new press replaces the old countdown
+ const end=Date.now()+s*1000; el('out').textContent='Waiting to send 等待送出'; el('cancel').disabled=false;
+ const tick=()=>{{const left=Math.ceil((end-Date.now())/1000); if(left<=0){{clear();post(d);}}else el('count').textContent=left;}};
+ timer=setInterval(tick,100); tick();}}
+async function post(d){{const o=el('out');
  try{{const r=await fetch('/send',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}});
   o.textContent=(await r.json()).text;}}catch(e){{o.textContent='The program is not running.';}}}}
 </script></body></html>"""
