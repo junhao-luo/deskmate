@@ -19,13 +19,12 @@ if (msg.topic && msg.topic.startsWith('${ROOT}')) {
 const fresh = (k, ms) => s[k] && now - s[k].t < ms;
 const online = (dev) => s[dev + '/status'] && s[dev + '/status'].v === 'online';
 const body = fresh('body/sensors', 15000) ? s['body/sensors'].v : null;
-const head = fresh('head/sound', 5000) ? s['head/sound'].v : null;
 
 function sensor(name, dev, data, field, fmt) {
     if (!online(dev)) return { name, state: 'offline', text: dev + ' board offline' };
     if (!data) return { name, state: 'stale', text: 'no data yet' };
     const v = data[field];
-    if (v === null || v === undefined) return { name, state: 'fail', text: 'read failed' };
+    if (v === null || v === undefined) return field === 'dist_cm' ? { name, state: 'stale', text: 'no echo' } : { name, state: 'fail', text: 'read failed' };
     return { name, state: 'ok', text: fmt(v) };
 }
 function board(name, dev, extra) {
@@ -35,14 +34,12 @@ function board(name, dev, extra) {
 }
 
 msg.payload = [
-    board('Body ESP32 (WROOM-32)', 'body', ''),
+    board('Body ESP32-C3', 'body', ''),
     sensor('CO₂ / temp / humidity (SCD41)', 'body', body, 'co2',
            v => v + ' ppm · ' + body.temp + ' °C · ' + body.hum + ' %'),
     sensor('Distance (HC-SR04)', 'body', body, 'dist_cm', v => v + ' cm'),
     sensor('Light (photoresistor)', 'body', body, 'light', v => String(v)),
-    sensor('Table edge (TCRT5000)', 'body', body, 'edge', v => (v ? 'EDGE: no table below!' : 'table below') + ' (IR ' + body.ir + (body.ir_cal ? ', table ' + body.ir_cal.table + ' / edge ' + body.ir_cal.edge : '') + ')'),
     board('Head ESP32-S3 CAM', 'head', ''),
-    sensor('Mic on head (INMP441)', 'head', head, 'mic', v => String(v)),
 ];
 return msg;
 `;
@@ -84,6 +81,10 @@ const chart = (id, group, order, label, ymin, ymax, width = 8) => ({
   xformat: 'HH:mm', interpolate: 'linear', ymin, ymax, removeOlder: '30', removeOlderUnit: '60',
   removeOlderPoints: '', useOldStyle: false, outputs: 1, ...at(620), wires: [[]],
 });
+// Overview copy of a chart: a short window, so a change shows quickly
+const live = (id, order, label, ymin, ymax, width = 6) => ({
+  ...chart(id, 'dm_g_live', order, label, ymin, ymax, width), xformat: 'HH:mm:ss', removeOlder: '5',
+});
 const button = (id, group, order, label, topic, payload, width = 2, to = 'dm_pub') => ({
   id, type: 'ui_button', z: TAB, group, order, width, height: 1, label, tooltip: '', color: '', bgcolor: '',
   payload, payloadType: 'json', topic, topicType: 'str', ...at(150), wires: [[to]],
@@ -99,7 +100,8 @@ const TABS = [
 ];
 const GROUPS = [
   ['dm_g_status', 'Module status', 'dm_ui_tab', 1, 8],
-  ['dm_g_voice', 'Voice faces', 'dm_ui_tab', 2, 6],
+  ['dm_g_live', 'Live readings (last 5 minutes)', 'dm_ui_tab', 2, 12],
+  ['dm_g_voice', 'Voice faces', 'dm_ui_ctrl', 4, 6],
   ['dm_g_air', 'CO₂ · temperature · humidity (SCD41)', 'dm_ui_air', 1, 12],
   ['dm_g_desk', 'Distance · light · sound', 'dm_ui_desk', 1, 12],
   ['dm_g_cam', 'Head camera', 'dm_ui_head', 1, 8],
@@ -137,22 +139,31 @@ const flow = [
     format: template, storeOutMessages: true, fwdInMessages: false, resendOnRefresh: true, templateScope: 'local', ...at(640), wires: [[]] },
 
   // ---- air: CO2, temperature, humidity ----
-  fieldFn('dm_co2', 'co2', ['dm_co2_g', 'dm_co2_c']),
+  fieldFn('dm_co2', 'co2', ['dm_co2_g', 'dm_co2_c', 'dm_o_co2']),
   gauge('dm_co2_g', 'dm_g_air', 1, 'CO₂', 'ppm', 400, 2000, 1000, 1500),
   chart('dm_co2_c', 'dm_g_air', 2, 'CO₂ (ppm, last 30 min)', '400', ''),
-  fieldFn('dm_temp', 'temp', ['dm_temp_c']),
+  fieldFn('dm_temp', 'temp', ['dm_temp_c', 'dm_o_temp']),
   chart('dm_temp_c', 'dm_g_air', 3, 'Temperature (°C)', '', '', 6),
-  fieldFn('dm_hum', 'hum', ['dm_hum_c']),
+  fieldFn('dm_hum', 'hum', ['dm_hum_c', 'dm_o_hum']),
   chart('dm_hum_c', 'dm_g_air', 4, 'Humidity (%)', '0', '100', 6),
 
   // ---- desk: distance, light, sound ----
-  fieldFn('dm_dist', 'dist_cm', ['dm_dist_g']),
+  fieldFn('dm_dist', 'dist_cm', ['dm_dist_g', 'dm_o_echo']),
   gauge('dm_dist_g', 'dm_g_desk', 1, 'Distance to screen', 'cm', 0, 200, 40, 41, ['#d64545', '#d64545', '#2e9e44']),  // closer than 40 cm is red
-  fieldFn('dm_light', 'light', ['dm_light_c']),
+  fieldFn('dm_light', 'light', ['dm_light_c', 'dm_o_light']),
   chart('dm_light_c', 'dm_g_desk', 2, 'Light (0–4095, higher = brighter)', '0', ''),
   { id: 'dm_hmic', type: 'change', z: TAB, name: 'head mic', rules: [{ t: 'set', p: 'payload', pt: 'msg', to: 'payload.mic', tot: 'msg' }],
     ...at(380), wires: [['dm_mic_c']] },
   chart('dm_mic_c', 'dm_g_desk', 3, 'Sound level (head mic)', '0', '', 12),
+
+  // ---- overview: the same readings as small live charts ----
+  live('dm_o_co2', 1, 'CO₂ (ppm)', '400', '', 12),
+  live('dm_o_temp', 2, 'Temperature (°C)', '', ''),
+  live('dm_o_hum', 3, 'Humidity (%)', '0', '100'),
+  { id: 'dm_o_echo', type: 'switch', z: TAB, name: 'only real echoes', property: 'payload', propertyType: 'msg',
+    rules: [{ t: 'nnull' }], checkall: 'true', repair: false, outputs: 1, ...at(500), wires: [['dm_o_dist']] },
+  live('dm_o_dist', 4, 'Distance (cm)', '0', '100'),
+  live('dm_o_light', 5, 'Light (higher = brighter)', '0', ''),
 
   // ---- controls: face on the body OLED, buzzer and mute on whichever board has the buzzer ----
   ...FACES.map(([icon, face], i) => button('dm_b_' + face, 'dm_g_ctrl', i + 1, icon + ' ' + face[0].toUpperCase() + face.slice(1),
