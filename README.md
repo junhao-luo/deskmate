@@ -193,4 +193,4 @@ The sources of the 3D models in the pictures are on the last slide.
 
 - **Tool:** Claude (Anthropic)
 - **Used for:** planning the schedule and pin plan; drafting and debugging the MicroPython, Python and Node-RED code; flashing and testing the boards; finding causes of hardware problems; the 3D casing model and diagrams; drafting the slides, notes and this README
-- **What I did, changed and verified myself:** see the last slide of [the presentation](slides/final_project.pdf)
+- **What I did, changed and verified myself:** I chose the problem and the features, wired both builds and moved the sensors, checked the buzzer, screen and sensors on the real hardware, recorded the posture and drinking clips that train the camera model, measured the parts for the casing, and corrected the plan, pins and alert behaviour when they did not fit.
