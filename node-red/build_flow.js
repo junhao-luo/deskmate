@@ -1,10 +1,12 @@
 // Builds node-red/flow.json: the DeskMate Node-RED tab (dashboard, controls, camera, copy to the course broker).
-// Run: node node-red/build_flow.js   (then import flow.json in Node-RED, or POST it to /flow)
+// Run: node node-red/build_flow.js [--full]   --full also builds the parts the breadboard version doesn't have
+// Then   (then import flow.json in Node-RED, or POST it to /flow)
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = 'D1478289/aita/esp32/deskmate/';  // the course broker only accepts D1478289/aita/esp32/...
 const TAB = 'dm_tab';
+const FULL = process.argv.includes('--full');
 
 // One status function keeps the latest message from every topic in flow context,
 // then turns it into one row per module for the table below.
@@ -103,7 +105,7 @@ const GROUPS = [
   ['dm_g_live', 'Live readings (last 5 minutes)', 'dm_ui_tab', 2, 12],
   ['dm_g_voice', 'Voice faces', 'dm_ui_ctrl', 4, 6],
   ['dm_g_air', 'CO₂ · temperature · humidity (SCD41)', 'dm_ui_air', 1, 12],
-  ['dm_g_desk', 'Distance · light · sound', 'dm_ui_desk', 1, 12],
+  ['dm_g_desk', FULL ? 'Distance · light · sound' : 'Distance · light', 'dm_ui_desk', 1, 12],
   ['dm_g_cam', 'Head camera', 'dm_ui_head', 1, 8],
   ['dm_g_rec', 'Record to MP4', 'dm_ui_head', 2, 6],
   ['dm_g_ctrl', 'Faces on the body screen', 'dm_ui_ctrl', 1, 6],
@@ -294,5 +296,33 @@ return { payload: (clap ? 'Clap test: clap where the camera sees your hands, the
   { id: 'dm_cs_out', type: 'mqtt out', z: TAB, name: 'copy to ClearSky', topic: '', qos: '0', retain: '', broker: 'dm_cs', ...at(640), wires: [] },
 ];
 
-fs.writeFileSync(path.join(__dirname, 'flow.json'), JSON.stringify(flow, null, 2));
-console.log('wrote flow.json with', flow.length, 'nodes');
+// Parts of the full robot that the breadboard version doesn't have: mic, buzzer, table-edge sensor, voice faces
+const NOT_BUILT = new Set(['dm_in_sound', 'dm_hmic', 'dm_mic_c', 'dm_g_buzz', 'dm_b_alert', 'dm_b_chirp', 'dm_mute',
+  'dm_g_ir', 'dm_ir_help', 'dm_b_irt', 'dm_b_ire', 'dm_g_voice', 'dm_in_voice', 'dm_voice_text', 'dm_b_clap']);
+const nodes = flow.filter((n) => FULL || !NOT_BUILT.has(n.id));
+
+// Where each node sits in the editor: [x, y], grouped under a heading
+const PLACE = {
+  dm_in_sensors: [140, 300], dm_co2: [380, 120], dm_co2_g: [660, 80], dm_co2_c: [660, 120], dm_o_co2: [660, 160],
+  dm_temp: [380, 220], dm_temp_c: [660, 200], dm_o_temp: [660, 240], dm_hum: [380, 300], dm_hum_c: [660, 280], dm_o_hum: [660, 320],
+  dm_dist: [380, 380], dm_dist_g: [660, 360], dm_o_echo: [660, 400], dm_o_dist: [900, 400],
+  dm_light: [380, 460], dm_light_c: [660, 440], dm_o_light: [660, 480],
+  dm_in_status: [140, 600], dm_tick: [140, 640], dm_fn: [380, 620], dm_table: [660, 620],
+  dm_in_alert: [140, 740], dm_alert_msg: [380, 740], dm_toast: [660, 740],
+  dm_in_all: [140, 860], dm_cs_out: [380, 860],
+  dm_pub: [1540, 180], dm_in_ip: [1140, 420], dm_cam: [1380, 400], dm_ip_store: [1380, 440],
+  dm_b_rec: [1140, 560], dm_b_stop: [1140, 600], dm_rec_fn: [1380, 580], dm_rec_status: [1620, 580],
+};
+FACES.forEach(([, face], i) => { PLACE['dm_b_' + face] = [1140 + 180 * (i % 2), 80 + 40 * Math.floor(i / 2)]; });
+const HEADINGS = [['Sensor readings to charts', 160, 40], ['Module status', 140, 560], ['Reminders from Python as pop-ups', 190, 700],
+  ['Copy to the course broker (ClearSky)', 200, 820], ['Faces on the OLED', 1140, 40], ['Head camera', 1140, 360], ['Record video', 1140, 520]];
+if (!FULL) {
+  for (const n of nodes) {
+    if (n.wires) n.wires = n.wires.map((out) => out.filter((id) => !NOT_BUILT.has(id)));
+    if (PLACE[n.id]) [n.x, n.y] = PLACE[n.id];
+  }
+  HEADINGS.forEach(([name, x, y], i) => nodes.push({ id: 'dm_note_' + i, type: 'comment', z: TAB, name, info: '', x, y, wires: [] }));
+}
+
+fs.writeFileSync(path.join(__dirname, 'flow.json'), JSON.stringify(nodes, null, 2));
+console.log('wrote flow.json with', nodes.length, 'nodes');

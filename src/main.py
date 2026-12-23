@@ -128,7 +128,7 @@ def live_view():
                 print(f"  {r['time'][11:]}  CO₂ {fmt(r.get('co2'), '.0f', ' ppm')}  "
                       f"temp {fmt(r.get('temp'), '.1f', ' °C')}  hum {fmt(r.get('hum'), '.0f', ' %')}  "
                       f"dist {fmt(r.get('dist_cm'), '.1f', ' cm')}  light {fmt(r.get('light'), '.0f')}  "
-                      f"mic {fmt(r.get('mic'), '.0f')}  body {s.get('body', '?')}  head {s.get('head', '?')}{pomo}")
+                      f"body {s.get('body', '?')}  head {s.get('head', '?')}{pomo}")
             time.sleep(2)
     except KeyboardInterrupt:
         print()
@@ -179,13 +179,12 @@ def show_stats():
 
 
 def send_command():
-    """Send a face or buzzer command to the robot."""
+    """Send a face to the robot."""
     c = state["client"]
     if c is None:
         print("  Offline: no broker, so commands cannot be sent")
         return
-    options = [("body", {"face": f}, f"face: {f}") for f in FACES] + [
-        ("head", {"buzzer": "alert"}, "buzzer: alert"), ("head", {"buzzer": "chirp"}, "buzzer: chirp")]
+    options = [("body", {"face": f}, f"face: {f}") for f in FACES]
     for i, (_, _, label) in enumerate(options, 1):
         print(f"  {i:2}. {label}")
     choice = ask_number("Command number (Enter = back): ", 1, len(options), integer=True)
@@ -211,7 +210,7 @@ MENU = {
     2: ("Set thresholds", set_thresholds),
     3: ("Start / stop Pomodoro", pomodoro),
     4: ("Daily stats", show_stats),
-    5: ("Send command", send_command),
+    5: ("Send a face", send_command),
     6: ("PC speaker beep on / off", pc_sound),
 }
 

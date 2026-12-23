@@ -105,16 +105,6 @@
     "collapse": false
   },
   {
-    "id": "dm_g_voice",
-    "type": "ui_group",
-    "name": "Voice faces",
-    "tab": "dm_ui_ctrl",
-    "order": 4,
-    "disp": true,
-    "width": 6,
-    "collapse": false
-  },
-  {
     "id": "dm_g_air",
     "type": "ui_group",
     "name": "CO₂ · temperature · humidity (SCD41)",
@@ -127,7 +117,7 @@
   {
     "id": "dm_g_desk",
     "type": "ui_group",
-    "name": "Distance · light · sound",
+    "name": "Distance · light",
     "tab": "dm_ui_desk",
     "order": 1,
     "disp": true,
@@ -165,26 +155,6 @@
     "collapse": false
   },
   {
-    "id": "dm_g_buzz",
-    "type": "ui_group",
-    "name": "Buzzer",
-    "tab": "dm_ui_ctrl",
-    "order": 2,
-    "disp": true,
-    "width": 6,
-    "collapse": false
-  },
-  {
-    "id": "dm_g_ir",
-    "type": "ui_group",
-    "name": "Table-edge sensor calibration",
-    "tab": "dm_ui_ctrl",
-    "order": 3,
-    "disp": true,
-    "width": 6,
-    "collapse": false
-  },
-  {
     "id": "dm_in_status",
     "type": "mqtt in",
     "z": "dm_tab",
@@ -197,8 +167,8 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 150,
-    "y": 60,
+    "x": 140,
+    "y": 600,
     "wires": [
       [
         "dm_fn"
@@ -218,8 +188,8 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 150,
-    "y": 120,
+    "x": 140,
+    "y": 300,
     "wires": [
       [
         "dm_fn",
@@ -228,28 +198,6 @@
         "dm_hum",
         "dm_dist",
         "dm_light"
-      ]
-    ]
-  },
-  {
-    "id": "dm_in_sound",
-    "type": "mqtt in",
-    "z": "dm_tab",
-    "name": "head/sound",
-    "topic": "D1478289/aita/esp32/deskmate/head/sound",
-    "qos": "1",
-    "datatype": "json",
-    "broker": "dm_broker",
-    "nl": false,
-    "rap": true,
-    "rh": 0,
-    "inputs": 0,
-    "x": 150,
-    "y": 180,
-    "wires": [
-      [
-        "dm_fn",
-        "dm_hmic"
       ]
     ]
   },
@@ -269,8 +217,8 @@
         "p": "payload"
       }
     ],
-    "x": 150,
-    "y": 240,
+    "x": 140,
+    "y": 640,
     "wires": [
       [
         "dm_fn"
@@ -284,8 +232,8 @@
     "name": "module status",
     "func": "\nconst now = Date.now();\nconst s = flow.get('dm') || {};\nif (msg.topic && msg.topic.startsWith('D1478289/aita/esp32/deskmate/')) {\n    const key = msg.topic.slice(29);   // e.g. body/sensors\n    s[key] = { v: msg.payload, t: now };\n    flow.set('dm', s);\n}\nconst fresh = (k, ms) => s[k] && now - s[k].t < ms;\nconst online = (dev) => s[dev + '/status'] && s[dev + '/status'].v === 'online';\nconst body = fresh('body/sensors', 15000) ? s['body/sensors'].v : null;\n\nfunction sensor(name, dev, data, field, fmt) {\n    if (!online(dev)) return { name, state: 'offline', text: dev + ' board offline' };\n    if (!data) return { name, state: 'stale', text: 'no data yet' };\n    const v = data[field];\n    if (v === null || v === undefined) return field === 'dist_cm' ? { name, state: 'stale', text: 'no echo' } : { name, state: 'fail', text: 'read failed' };\n    return { name, state: 'ok', text: fmt(v) };\n}\nfunction board(name, dev, extra) {\n    const st = s[dev + '/status'];\n    if (!st) return { name, state: 'stale', text: 'never seen' };\n    return { name, state: st.v === 'online' ? 'ok' : 'offline', text: st.v + extra };\n}\n\nmsg.payload = [\n    board('Body ESP32-C3', 'body', ''),\n    sensor('CO₂ / temp / humidity (SCD41)', 'body', body, 'co2',\n           v => v + ' ppm · ' + body.temp + ' °C · ' + body.hum + ' %'),\n    sensor('Distance (HC-SR04)', 'body', body, 'dist_cm', v => v + ' cm'),\n    sensor('Light (photoresistor)', 'body', body, 'light', v => String(v)),\n    board('Head ESP32-S3 CAM', 'head', ''),\n];\nreturn msg;\n",
     "outputs": 1,
-    "x": 400,
-    "y": 300,
+    "x": 380,
+    "y": 620,
     "wires": [
       [
         "dm_table"
@@ -306,8 +254,8 @@
     "fwdInMessages": false,
     "resendOnRefresh": true,
     "templateScope": "local",
-    "x": 640,
-    "y": 360,
+    "x": 660,
+    "y": 620,
     "wires": [
       []
     ]
@@ -327,7 +275,7 @@
       }
     ],
     "x": 380,
-    "y": 420,
+    "y": 120,
     "wires": [
       [
         "dm_co2_g",
@@ -357,8 +305,8 @@
     ],
     "seg1": 1000,
     "seg2": 1500,
-    "x": 620,
-    "y": 480,
+    "x": 660,
+    "y": 80,
     "wires": []
   },
   {
@@ -381,8 +329,8 @@
     "removeOlderPoints": "",
     "useOldStyle": false,
     "outputs": 1,
-    "x": 620,
-    "y": 540,
+    "x": 660,
+    "y": 120,
     "wires": [
       []
     ]
@@ -402,7 +350,7 @@
       }
     ],
     "x": 380,
-    "y": 600,
+    "y": 220,
     "wires": [
       [
         "dm_temp_c",
@@ -430,8 +378,8 @@
     "removeOlderPoints": "",
     "useOldStyle": false,
     "outputs": 1,
-    "x": 620,
-    "y": 660,
+    "x": 660,
+    "y": 200,
     "wires": [
       []
     ]
@@ -451,7 +399,7 @@
       }
     ],
     "x": 380,
-    "y": 720,
+    "y": 300,
     "wires": [
       [
         "dm_hum_c",
@@ -479,8 +427,8 @@
     "removeOlderPoints": "",
     "useOldStyle": false,
     "outputs": 1,
-    "x": 620,
-    "y": 780,
+    "x": 660,
+    "y": 280,
     "wires": [
       []
     ]
@@ -500,7 +448,7 @@
       }
     ],
     "x": 380,
-    "y": 840,
+    "y": 380,
     "wires": [
       [
         "dm_dist_g",
@@ -529,8 +477,8 @@
     ],
     "seg1": 40,
     "seg2": 41,
-    "x": 620,
-    "y": 900,
+    "x": 660,
+    "y": 360,
     "wires": []
   },
   {
@@ -548,7 +496,7 @@
       }
     ],
     "x": 380,
-    "y": 960,
+    "y": 460,
     "wires": [
       [
         "dm_light_c",
@@ -576,56 +524,8 @@
     "removeOlderPoints": "",
     "useOldStyle": false,
     "outputs": 1,
-    "x": 620,
-    "y": 1020,
-    "wires": [
-      []
-    ]
-  },
-  {
-    "id": "dm_hmic",
-    "type": "change",
-    "z": "dm_tab",
-    "name": "head mic",
-    "rules": [
-      {
-        "t": "set",
-        "p": "payload",
-        "pt": "msg",
-        "to": "payload.mic",
-        "tot": "msg"
-      }
-    ],
-    "x": 380,
-    "y": 1080,
-    "wires": [
-      [
-        "dm_mic_c"
-      ]
-    ]
-  },
-  {
-    "id": "dm_mic_c",
-    "type": "ui_chart",
-    "z": "dm_tab",
-    "group": "dm_g_desk",
-    "order": 3,
-    "width": 12,
-    "height": 3,
-    "label": "Sound level (head mic)",
-    "chartType": "line",
-    "legend": "false",
-    "xformat": "HH:mm",
-    "interpolate": "linear",
-    "ymin": "0",
-    "ymax": "",
-    "removeOlder": "30",
-    "removeOlderUnit": "60",
-    "removeOlderPoints": "",
-    "useOldStyle": false,
-    "outputs": 1,
-    "x": 620,
-    "y": 1140,
+    "x": 660,
+    "y": 440,
     "wires": [
       []
     ]
@@ -650,8 +550,8 @@
     "removeOlderPoints": "",
     "useOldStyle": false,
     "outputs": 1,
-    "x": 620,
-    "y": 1200,
+    "x": 660,
+    "y": 160,
     "wires": [
       []
     ]
@@ -676,8 +576,8 @@
     "removeOlderPoints": "",
     "useOldStyle": false,
     "outputs": 1,
-    "x": 620,
-    "y": 1260,
+    "x": 660,
+    "y": 240,
     "wires": [
       []
     ]
@@ -702,8 +602,8 @@
     "removeOlderPoints": "",
     "useOldStyle": false,
     "outputs": 1,
-    "x": 620,
-    "y": 1320,
+    "x": 660,
+    "y": 320,
     "wires": [
       []
     ]
@@ -723,8 +623,8 @@
     "checkall": "true",
     "repair": false,
     "outputs": 1,
-    "x": 500,
-    "y": 1380,
+    "x": 660,
+    "y": 400,
     "wires": [
       [
         "dm_o_dist"
@@ -751,8 +651,8 @@
     "removeOlderPoints": "",
     "useOldStyle": false,
     "outputs": 1,
-    "x": 620,
-    "y": 1440,
+    "x": 900,
+    "y": 400,
     "wires": [
       []
     ]
@@ -777,8 +677,8 @@
     "removeOlderPoints": "",
     "useOldStyle": false,
     "outputs": 1,
-    "x": 620,
-    "y": 1500,
+    "x": 660,
+    "y": 480,
     "wires": [
       []
     ]
@@ -799,8 +699,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 1560,
+    "x": 1140,
+    "y": 80,
     "wires": [
       [
         "dm_pub"
@@ -823,8 +723,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 1620,
+    "x": 1320,
+    "y": 80,
     "wires": [
       [
         "dm_pub"
@@ -847,8 +747,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 1680,
+    "x": 1140,
+    "y": 120,
     "wires": [
       [
         "dm_pub"
@@ -871,8 +771,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 1740,
+    "x": 1320,
+    "y": 120,
     "wires": [
       [
         "dm_pub"
@@ -895,8 +795,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 1800,
+    "x": 1140,
+    "y": 160,
     "wires": [
       [
         "dm_pub"
@@ -919,8 +819,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 1860,
+    "x": 1320,
+    "y": 160,
     "wires": [
       [
         "dm_pub"
@@ -943,8 +843,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 1920,
+    "x": 1140,
+    "y": 200,
     "wires": [
       [
         "dm_pub"
@@ -967,8 +867,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 1980,
+    "x": 1320,
+    "y": 200,
     "wires": [
       [
         "dm_pub"
@@ -991,8 +891,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 2040,
+    "x": 1140,
+    "y": 240,
     "wires": [
       [
         "dm_pub"
@@ -1015,8 +915,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 2100,
+    "x": 1320,
+    "y": 240,
     "wires": [
       [
         "dm_pub"
@@ -1039,8 +939,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 2160,
+    "x": 1140,
+    "y": 280,
     "wires": [
       [
         "dm_pub"
@@ -1063,144 +963,8 @@
     "payloadType": "json",
     "topic": "D1478289/aita/esp32/deskmate/body/cmd",
     "topicType": "str",
-    "x": 150,
-    "y": 2220,
-    "wires": [
-      [
-        "dm_pub"
-      ]
-    ]
-  },
-  {
-    "id": "dm_b_alert",
-    "type": "ui_button",
-    "z": "dm_tab",
-    "group": "dm_g_buzz",
-    "order": 1,
-    "width": 3,
-    "height": 1,
-    "label": "🔔 Alert",
-    "tooltip": "",
-    "color": "",
-    "bgcolor": "",
-    "payload": "{\"buzzer\":\"alert\"}",
-    "payloadType": "json",
-    "topic": "D1478289/aita/esp32/deskmate/head/cmd",
-    "topicType": "str",
-    "x": 150,
-    "y": 2280,
-    "wires": [
-      [
-        "dm_pub"
-      ]
-    ]
-  },
-  {
-    "id": "dm_b_chirp",
-    "type": "ui_button",
-    "z": "dm_tab",
-    "group": "dm_g_buzz",
-    "order": 2,
-    "width": 3,
-    "height": 1,
-    "label": "🐦 Chirp",
-    "tooltip": "",
-    "color": "",
-    "bgcolor": "",
-    "payload": "{\"buzzer\":\"chirp\"}",
-    "payloadType": "json",
-    "topic": "D1478289/aita/esp32/deskmate/head/cmd",
-    "topicType": "str",
-    "x": 150,
-    "y": 2340,
-    "wires": [
-      [
-        "dm_pub"
-      ]
-    ]
-  },
-  {
-    "id": "dm_ir_help",
-    "type": "ui_text",
-    "z": "dm_tab",
-    "group": "dm_g_ir",
-    "order": 1,
-    "width": 6,
-    "height": 1,
-    "name": "IR help",
-    "label": "",
-    "format": "Hold the body over the table, press 1; then over the edge, press 2.",
-    "layout": "row-left",
-    "x": 150,
-    "y": 2400,
-    "wires": []
-  },
-  {
-    "id": "dm_b_irt",
-    "type": "ui_button",
-    "z": "dm_tab",
-    "group": "dm_g_ir",
-    "order": 2,
-    "width": 3,
-    "height": 1,
-    "label": "1 · Over table",
-    "tooltip": "",
-    "color": "",
-    "bgcolor": "",
-    "payload": "{\"ir_cal\":\"table\"}",
-    "payloadType": "json",
-    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
-    "topicType": "str",
-    "x": 150,
-    "y": 2460,
-    "wires": [
-      [
-        "dm_pub"
-      ]
-    ]
-  },
-  {
-    "id": "dm_b_ire",
-    "type": "ui_button",
-    "z": "dm_tab",
-    "group": "dm_g_ir",
-    "order": 3,
-    "width": 3,
-    "height": 1,
-    "label": "2 · Over edge",
-    "tooltip": "",
-    "color": "",
-    "bgcolor": "",
-    "payload": "{\"ir_cal\":\"edge\"}",
-    "payloadType": "json",
-    "topic": "D1478289/aita/esp32/deskmate/body/cmd",
-    "topicType": "str",
-    "x": 150,
-    "y": 2520,
-    "wires": [
-      [
-        "dm_pub"
-      ]
-    ]
-  },
-  {
-    "id": "dm_mute",
-    "type": "ui_switch",
-    "z": "dm_tab",
-    "group": "dm_g_buzz",
-    "order": 3,
-    "width": 6,
-    "height": 1,
-    "label": "Mute buzzer",
-    "passthru": false,
-    "topic": "D1478289/aita/esp32/deskmate/head/cmd",
-    "topicType": "str",
-    "onvalue": "{\"mute\":true}",
-    "onvalueType": "json",
-    "offvalue": "{\"mute\":false}",
-    "offvalueType": "json",
-    "x": 150,
-    "y": 2580,
+    "x": 1320,
+    "y": 280,
     "wires": [
       [
         "dm_pub"
@@ -1216,8 +980,8 @@
     "qos": "1",
     "retain": "false",
     "broker": "dm_broker",
-    "x": 640,
-    "y": 2640,
+    "x": 1540,
+    "y": 180,
     "wires": []
   },
   {
@@ -1233,8 +997,8 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 150,
-    "y": 2700,
+    "x": 1140,
+    "y": 420,
     "wires": [
       [
         "dm_cam",
@@ -1256,8 +1020,8 @@
     "fwdInMessages": false,
     "resendOnRefresh": true,
     "templateScope": "local",
-    "x": 640,
-    "y": 2760,
+    "x": 1380,
+    "y": 400,
     "wires": [
       []
     ]
@@ -1278,8 +1042,8 @@
     "payloadType": "json",
     "topic": "record",
     "topicType": "str",
-    "x": 150,
-    "y": 2820,
+    "x": 1140,
+    "y": 560,
     "wires": [
       [
         "dm_rec_fn"
@@ -1302,32 +1066,8 @@
     "payloadType": "json",
     "topic": "record",
     "topicType": "str",
-    "x": 150,
-    "y": 2880,
-    "wires": [
-      [
-        "dm_rec_fn"
-      ]
-    ]
-  },
-  {
-    "id": "dm_b_clap",
-    "type": "ui_button",
-    "z": "dm_tab",
-    "group": "dm_g_rec",
-    "order": 3,
-    "width": 2,
-    "height": 1,
-    "label": "👏 Clap test",
-    "tooltip": "",
-    "color": "",
-    "bgcolor": "",
-    "payload": "\"clap\"",
-    "payloadType": "json",
-    "topic": "record",
-    "topicType": "str",
-    "x": 150,
-    "y": 2940,
+    "x": 1140,
+    "y": 600,
     "wires": [
       [
         "dm_rec_fn"
@@ -1340,8 +1080,8 @@
     "z": "dm_tab",
     "name": "record with ffmpeg",
     "outputs": 1,
-    "x": 400,
-    "y": 3000,
+    "x": 1380,
+    "y": 580,
     "wires": [
       [
         "dm_rec_status"
@@ -1376,8 +1116,8 @@
     "label": "",
     "format": "{{msg.payload}}",
     "layout": "row-left",
-    "x": 1080,
-    "y": 3060,
+    "x": 1620,
+    "y": 580,
     "wires": []
   },
   {
@@ -1394,48 +1134,11 @@
         "tot": "msg"
       }
     ],
-    "x": 400,
-    "y": 3120,
+    "x": 1380,
+    "y": 440,
     "wires": [
       []
     ]
-  },
-  {
-    "id": "dm_in_voice",
-    "type": "mqtt in",
-    "z": "dm_tab",
-    "name": "pc/voice",
-    "topic": "D1478289/aita/esp32/deskmate/pc/voice",
-    "qos": "1",
-    "datatype": "json",
-    "broker": "dm_broker",
-    "nl": false,
-    "rap": true,
-    "rh": 0,
-    "inputs": 0,
-    "x": 150,
-    "y": 3180,
-    "wires": [
-      [
-        "dm_voice_text"
-      ]
-    ]
-  },
-  {
-    "id": "dm_voice_text",
-    "type": "ui_text",
-    "z": "dm_tab",
-    "group": "dm_g_voice",
-    "order": 1,
-    "width": 6,
-    "height": 1,
-    "name": "last heard",
-    "label": "Last heard",
-    "format": "{{msg.payload.word}} → {{msg.payload.face}}",
-    "layout": "row-spread",
-    "x": 640,
-    "y": 3240,
-    "wires": []
   },
   {
     "id": "dm_in_alert",
@@ -1450,8 +1153,8 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 150,
-    "y": 3300,
+    "x": 140,
+    "y": 740,
     "wires": [
       [
         "dm_alert_msg"
@@ -1473,7 +1176,7 @@
       }
     ],
     "x": 380,
-    "y": 3360,
+    "y": 740,
     "wires": [
       [
         "dm_toast"
@@ -1492,8 +1195,8 @@
     "raw": false,
     "topic": "DeskMate",
     "name": "reminder",
-    "x": 640,
-    "y": 3420,
+    "x": 660,
+    "y": 740,
     "wires": []
   },
   {
@@ -1509,8 +1212,8 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 150,
-    "y": 3480,
+    "x": 140,
+    "y": 860,
     "wires": [
       [
         "dm_cs_out"
@@ -1526,8 +1229,78 @@
     "qos": "0",
     "retain": "",
     "broker": "dm_cs",
-    "x": 640,
-    "y": 3540,
+    "x": 380,
+    "y": 860,
+    "wires": []
+  },
+  {
+    "id": "dm_note_0",
+    "type": "comment",
+    "z": "dm_tab",
+    "name": "Sensor readings to charts",
+    "info": "",
+    "x": 160,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "dm_note_1",
+    "type": "comment",
+    "z": "dm_tab",
+    "name": "Module status",
+    "info": "",
+    "x": 140,
+    "y": 560,
+    "wires": []
+  },
+  {
+    "id": "dm_note_2",
+    "type": "comment",
+    "z": "dm_tab",
+    "name": "Reminders from Python as pop-ups",
+    "info": "",
+    "x": 190,
+    "y": 700,
+    "wires": []
+  },
+  {
+    "id": "dm_note_3",
+    "type": "comment",
+    "z": "dm_tab",
+    "name": "Copy to the course broker (ClearSky)",
+    "info": "",
+    "x": 200,
+    "y": 820,
+    "wires": []
+  },
+  {
+    "id": "dm_note_4",
+    "type": "comment",
+    "z": "dm_tab",
+    "name": "Faces on the OLED",
+    "info": "",
+    "x": 1140,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "dm_note_5",
+    "type": "comment",
+    "z": "dm_tab",
+    "name": "Head camera",
+    "info": "",
+    "x": 1140,
+    "y": 360,
+    "wires": []
+  },
+  {
+    "id": "dm_note_6",
+    "type": "comment",
+    "z": "dm_tab",
+    "name": "Record video",
+    "info": "",
+    "x": 1140,
+    "y": 520,
     "wires": []
   }
 ]

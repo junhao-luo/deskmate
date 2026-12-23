@@ -44,14 +44,13 @@ small{color:#888}
 <div id="alerts"></div>
 <script>
 const F=[["co2","CO₂","ppm",0],["temp","Temperature","°C",1],["hum","Humidity","%",0],["dist_cm","Distance","cm",1],
- ["light","Light","",0],["edge","Table edge","",-1],["mic","Sound","",0],["body","Body","",-1],["head","Head","",-1]];
+ ["light","Light","",0],["body","Body","",-1],["head","Head","",-1]];
 const grid=document.getElementById('grid'); let last=0;
 grid.innerHTML=F.map(f=>`<div class="card"><div class="label">${f[1]}</div><div class="value" id="v_${f[0]}">–</div></div>`).join('');
 const es=new EventSource('/events');
 es.onmessage=e=>{const d=JSON.parse(e.data); const r=d.latest||{}; last=Date.now();
  for(const [k,,u,p] of F){const el=document.getElementById('v_'+k); let v=(k=='body'||k=='head')?d.status[k]:r[k];
   if(v===undefined||v===null){el.textContent='–';continue}
-  if(k=='edge'){el.textContent=v?'EDGE!':'on table';el.className='value '+(v?'bad':'ok');continue}
   if(k=='body'||k=='head'){el.textContent=v;el.className='value '+(v=='online'?'ok':'bad');continue}
   el.textContent=(p>=0?Number(v).toFixed(p):v)+(u?' '+u:'');}
  if(d.head_ip&&!document.getElementById('cam').src) document.getElementById('cam').src='http://'+d.head_ip+'/stream';
@@ -127,7 +126,7 @@ if __name__ == "__main__":
     while True:
         with lk:
             demo["latest"] = {"co2": random.randint(500, 1600), "temp": 24.3, "hum": 51, "dist_cm": random.uniform(20, 80),
-                              "light": random.randint(50, 900), "edge": False, "mic": random.randint(50, 300)}
+                              "light": random.randint(50, 900)}
         with cond:
             cond.notify_all()
         time.sleep(1)
