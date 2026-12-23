@@ -1,6 +1,6 @@
 """Test page: send simulated input and watch DeskMate react as it does to a real alert.
 
-Run:  uv run src/mock_page.py   then open http://localhost:8001
+Run:  uv run src/mock_page.py   then open http://localhost:8002
 Sensor values go through the same rules and limits as real readings. Nothing is saved to data/readings.csv.
 """
 import json
@@ -10,7 +10,7 @@ import mqtt_client
 import rules
 import storage
 
-PORT = 8001
+PORT = 8002
 SENSORS = {"co2": "CO₂ (ppm)", "dist_cm": "Distance 距離 (cm)", "light": "Light 光線 (0-4095)"}
 START = {"co2": 1600, "dist_cm": 10, "light": 100}  # values that cross the normal limits
 EVENTS = {  # alerts that come from the camera or a timer: type -> (button, message)
